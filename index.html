@@ -75,6 +75,7 @@
   input,select{width:100%;margin-top:5px;background:var(--card);border:1px solid var(--line);color:var(--text);
     border-radius:12px;padding:12px 13px;font:inherit;font-size:16px;outline:none}
   input:focus,select:focus{border-color:#55555c}
+  input.mask{-webkit-text-security:disc;text-security:disc}
   input[type=file]{font-size:14px;color:var(--muted);padding:10px}
   input[type=file]::file-selector-button{background:var(--text);color:var(--bg);border:0;border-radius:9px;
     padding:8px 14px;margin-right:12px;font:inherit;font-weight:600;cursor:pointer}
@@ -445,14 +446,15 @@ function openSheet(html){ $('#panel').innerHTML = html; $('#sheet').classList.re
 function closeSheet(){ $('#sheet').classList.add('hidden'); }
 
 function openForm(title, fields, vals, onSave, onDelete){
-  openSheet(`<h2>${title}</h2><form id="f">` + fields.map(f => {
+  openSheet(`<h2>${title}</h2><form id="f" autocomplete="off">` + fields.map(f => {
     const v = vals[f.k];
     if (f.type === 'select') return `<label>${f.label}<select name="${f.k}">${f.options.map(o =>
       `<option value="${o[0]}" ${String(v) === String(o[0]) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
     const val = f.type === 'money' ? fmtIn(v) : (v ?? '');
-    const type = f.type === 'date' ? 'date' : f.type === 'senha' ? 'password' : 'text';
+    const type = f.type === 'date' ? 'date' : 'text';
     const im = f.type === 'money' ? 'decimal' : f.type === 'int' ? 'numeric' : '';
-    return `<label>${f.label}<input name="${f.k}" type="${type}" ${im ? `inputmode="${im}"` : ''} value="${esc(val)}" placeholder="${f.ph || ''}"></label>`;
+    const nofill = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="other"';
+    return `<label>${f.label}<input name="${f.k}" type="${type}" ${im ? `inputmode="${im}"` : ''} ${nofill} ${f.type === 'senha' ? 'class="mask"' : ''} value="${esc(val)}" placeholder="${f.ph || ''}"></label>`;
   }).join('') + `<div class="actions">${onDelete ? '<button type="button" class="btn danger" id="fDel">Excluir</button>' : ''}
     <button type="button" class="btn ghost" id="fCancel">Cancelar</button><button class="btn">Salvar</button></div></form>`);
   $('#fCancel').onclick = closeSheet;
@@ -823,7 +825,7 @@ function configurarPluggy(){
     { k:'clientId', label:'Client ID' },
     { k:'clientSecret', label:'Client Secret', type:'senha', ph: st.configurado ? 'deixe vazio para manter o atual' : '' },
     { k:'itens', label:'Item IDs (um por banco, separados por vírgula)', ph:'Ex.: 3f2a…, 9b1c…' }
-  ], { clientId: st.clientId, itens: st.itens }, o => {
+  ], { clientId: /^[0-9a-f-]{36}$/i.test(st.clientId || '') ? st.clientId : '', itens: st.itens }, o => {
     const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     o.clientId = String(o.clientId || '').trim();
     o.clientSecret = String(o.clientSecret || '').trim();
@@ -831,6 +833,8 @@ function configurarPluggy(){
     const ruins = itens.filter(i => !UUID.test(i));
     if (!UUID.test(o.clientId)) return toast('Erro: o Client ID deve ter o formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (está: "' + o.clientId.slice(0, 40) + '")');
     if (o.clientSecret && (/\s/.test(o.clientSecret) || o.clientSecret.length < 20)) return toast('Erro: o Client Secret parece incompleto (' + o.clientSecret.length + ' caracteres). Os novos começam com pluggy_sk_ e têm 56.');
+    if (CONN && (o.clientSecret === CONN.k || o.clientId === CONN.u)) return toast('Erro: o navegador preencheu com a URL ou a chave do Grana. Apague e cole o Client ID e o Client Secret da Pluggy.');
+    if (/^https?:/i.test(o.clientSecret)) return toast('Erro: no campo Client Secret tem um endereço, não o Secret');
     if (!st.configurado && !o.clientSecret) return toast('Erro: cole o Client Secret');
     if (!itens.length) return toast('Erro: cole os Item IDs');
     if (ruins.length) return toast('Erro: Item ID em formato errado: "' + ruins[0].slice(0, 40) + '"');
@@ -838,7 +842,7 @@ function configurarPluggy(){
     o.itens = itens.join(', ');
     toast('Conectando ao banco…');
     api('pluggySalvar', o.clientId, o.clientSecret, o.itens)
-      .then(r => { if (r.erro) toast('Erro: ' + r.erro); else { toast(r.novas + ' transações novas'); load(); } })
+      .then(r => { load(); if (r.erro) setTimeout(() => toast('Erro: ' + r.erro), 400); else toast(r.novas + ' transações novas'); })
       .catch(e => toast('Erro: ' + e.message));
   });
 }
@@ -912,8 +916,8 @@ function telaConexao(erro){
     <div class="sub">Cole a URL da ponte (Apps Script) e a sua chave. Você faz isso uma vez por aparelho.</div></section>
     ${erro ? `<div class="hint neg" style="margin:0 4px 10px">${esc(erro)}</div>` : ''}
     <form id="conn">
-      <label>URL da ponte<input name="u" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(CONN ? CONN.u : '')}" autocomplete="off"></label>
-      <label>Chave<input name="k" type="password" placeholder="a chave que o setup() mostrou" autocomplete="off"></label>
+      <label>URL da ponte<input name="u" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(CONN ? CONN.u : '')}" autocomplete="username"></label>
+      <label>Chave<input name="k" type="password" placeholder="a chave que o setup() mostrou" autocomplete="current-password"></label>
       <div class="actions"><button class="btn">Conectar</button></div>
     </form>
     <div class="hint" style="margin-top:22px;text-align:center"><button class="link" id="demo">ou ver o app com dados de exemplo</button></div>`;

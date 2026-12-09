@@ -322,10 +322,17 @@ function vencimentos(){
   }).sort((a,b) => a.dia - b.dia);
 }
 
+/* O salário já caiu este mês? Procura no que veio do banco. */
+function rendaRecebida(r, mes){
+  const t = termos(r);
+  const b = (D.Banco || []).find(b => String(b.data).startsWith(mes) && String(b.resultado || '').startsWith('renda fixa') && bate(semAcento(b.descricao), t));
+  return b ? { data: String(b.data).slice(0, 10), valor: n(b.valor) } : null;
+}
+
 function calc(){
   const c = ctx();
   const lm = D.Lancamentos.filter(l => String(l.data).startsWith(c.mes));
-  const rendasFixas = sum(D.Rendas.filter(on), r => r.valor);
+  const rendasFixas = sum(D.Rendas.filter(on), r => { const rec = rendaRecebida(r, c.mes); return rec ? Math.min(n(r.valor) || rec.valor, rec.valor) : r.valor; });
   const extras = sum(lm.filter(l => l.tipo === 'entrada'), l => l.valor);
   const receita = rendasFixas + extras;
 
@@ -514,8 +521,8 @@ function vInicio(){
   // para onde vai o dinheiro que entra no mês
   const partes = [['Contas fixas', k.fixos, COR.s1], ['Dívidas', k.dividas, COR.s2], ['Já gasto', k.gastoMes, COR.s3], ['Livre', Math.max(0, livre), COR.apagado]];
   const total = Math.max(1, sum(partes, p => p[1]));
-  let h = `<section class="painel-topo"><div class="hero2">
-    <div class="lbl">livre até o fim do mês</div>
+  let h = `<section class="painel-topo"><div class="hero2 tap" data-act="detalheLivre">
+    <div class="lbl">livre até o fim do mês <button class="link" data-act="detalheLivre" style="margin-left:6px">como calculei</button></div>
     <div class="big num ${livre < 0 ? 'neg' : ''}">${brl0(livre)}</div>
     <div class="sub">${livre < 0 ? `você já passou ${brl0(-livre)} do que entra este mês` : `de ${brl0(k.receita)} que entram, depois de contas, dívidas e gastos`}</div>
     <div class="seg-bar" style="margin-top:16px">${partes.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1] / total};background:${p[2]}" ${tip(p[0] + ': ' + brl(p[1]))}></i>`).join('')}</div>
@@ -567,6 +574,37 @@ function vInicio(){
   }).join('') : '<div class="empty">Toque no + para lançar seu primeiro gasto.</div>') + `</div>`;
 
   return h + `<div class="dash"><div>${a}</div><div>${b}</div></div>`;
+}
+
+/* A conta por trás do "livre até o fim do mês", item por item */
+function detalheLivre(){
+  const k = calc();
+  const ln = (a, b, sub, cls) => `<div class="conta-linha"><span>${a}${sub ? `<small>${sub}</small>` : ''}</span><span class="${cls || ''}">${b}</span></div>`;
+  const rendas = D.Rendas.filter(on).map(r => {
+    const rec = rendaRecebida(r, k.mes), v = rec ? Math.min(n(r.valor) || rec.valor, rec.valor) : n(r.valor);
+    return ln(esc(r.nome), '+ ' + brl(v), rec ? `<span class="pos">✓ caiu dia ${+rec.data.slice(8)}</span>${rec.valor < n(r.valor) ? ' · veio ' + brl(rec.valor) + ' (cadastrado ' + brl(r.valor) + ')' : ''}`
+      : `ainda não caiu · previsto dia ${r.dia || '?'}`, 'pos');
+  }).join('');
+  const extras = lancMes(k.mes).filter(l => l.tipo === 'entrada').sort((a, b) => a.data.localeCompare(b.data))
+    .map(l => ln(esc(l.descricao || l.categoria), '+ ' + brl(l.valor), dataBR(l.data) + ' · ' + esc(l.categoria), 'pos')).join('');
+  const contas = k.venc.filter(v => v.tipo === 'conta' && v.noCalculo)
+    .map(v => ln(esc(v.nome), '− ' + brl(v.pago ? v.pago.valor : v.valor), v.pago ? '✓ paga' : 'dia ' + v.dia)).join('');
+  const divs = k.venc.filter(v => v.tipo === 'divida').map(v => ln(esc(v.nome), '− ' + brl(v.pago ? v.pago.valor : v.valor), v.pago ? '✓ paga' : 'dia ' + v.dia)).join('');
+  const extraDiv = k.dividas - sum(k.venc.filter(v => v.tipo === 'divida'), v => v.pago ? v.pago.valor : v.valor);
+  const livre = k.sobra;
+  openSheet(`<h2>De onde vem o ${brl0(livre)}</h2>
+    <div class="hint" style="margin:-8px 0 14px">Tudo que entra no mês, menos contas, dívidas e o que você já gastou.</div>
+    <h3 style="margin-top:0">Entra no mês <span class="num pos">${brl(k.receita)}</span></h3><div class="card num">
+      ${rendas || ln('<span class="mut">Nenhuma renda fixa cadastrada</span>', '')}
+      ${extras ? extras : ln('<span class="mut">Nenhuma entrada extra ainda</span>', '')}</div>
+    <h3>Contas fixas <span class="num">− ${brl(k.fixos)}</span></h3><div class="card num">${contas || ln('<span class="mut">Nenhuma</span>', '')}</div>
+    ${k.dividas ? `<h3>Dívidas <span class="num">− ${brl(k.dividas)}</span></h3><div class="card num">${divs}
+      ${extraDiv > 0.5 ? ln('Extra para quitar mais rápido', '− ' + brl(extraDiv), 'meta em Ajustes') : ''}</div>` : ''}
+    <h3>Gastos do mês <span class="num">− ${brl(k.gastoMes)}</span></h3><div class="card num">
+      ${ln('Compras, pix e débitos', '− ' + brl(k.gastoMes), 'pagamento de fatura e caixinha não entram aqui')}</div>
+    <div class="card num" style="margin-top:16px">${ln('<b>Livre até o fim do mês</b>', `<b class="${livre < 0 ? 'neg' : ''}">${brl(livre)}</b>`, k.diasRest + ' dias restantes · ' + brl(Math.max(0, k.porDia)) + ' por dia')}</div>
+    <div class="hint">Algum valor errado? Rendas e contas mudam em <b>Ajustes</b> e <b>Contas</b>; lançamentos, tocando neles no <b>Extrato</b>.</div>
+    <div class="actions"><button class="btn" onclick="closeSheet()">Entendi</button></div>`);
 }
 
 /* dica ao passar o mouse / tocar num gráfico */
@@ -960,6 +998,10 @@ function pagarFatura(W, data, valor, ops){
   W.Pagamentos.push(p); ops.push({ op:'insert', t:'Pagamentos', obj:p });
 }
 
+/* Caiu mais que o salário cadastrado (ex.: reembolso junto): a diferença entra como extra */
+const extraDeRenda = (r, rf, amais) => ({ id: uid(), data: String(r.data).slice(0, 10), tipo: 'entrada', valor: amais, categoria: 'Reembolso',
+  descricao: 'A mais junto com ' + rf.nome, meio: '', extId: r.extId + ':extra', conta: r.conta });
+
 /* A regra que bater com o texto mais longo vence ("mercado livre" ganha de "mercado"). */
 function regraPara(desc, W){
   let best = null;
@@ -981,7 +1023,7 @@ function motor(rows, W, overrides){
   for (const r of rows){
     const d = semAcento(r.descricao);
     const regra = regraPara(d, W);
-    let res, cat = '', alvo, mov;
+    let res, cat = '', alvo, mov, rf;
     if (regra && regra.acao === 'ignorar') res = 'ignorado (regra “' + regra.contem + '”)';
     else if (r.tipo === 'saida' && (alvo = alvos.find(a => bate(d, termos(a.x))))){
       const mes = r.data.slice(0, 7), key = alvo.x.id + '|' + mes;
@@ -997,7 +1039,15 @@ function motor(rows, W, overrides){
         res = 'pagou: ' + alvo.x.nome;
       }
     }
-    else if (r.tipo === 'entrada' && rendas.some(x => bate(d, termos(x)))) res = 'renda fixa (já contada)';
+    else if (r.tipo === 'entrada' && (rf = rendas.find(x => bate(d, termos(x))))){
+      const amais = +(r.valor - n(rf.valor)).toFixed(2);
+      res = 'renda fixa (já contada)';
+      if (n(rf.valor) > 0 && amais >= 1){
+        const l = extraDeRenda(r, rf, amais);
+        W.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });
+        res = 'renda fixa (já contada) + ' + brl(amais) + ' a mais';
+      }
+    }
     else if (r.meio !== 'cartao' && (mov = movimento(r.descricao))){
       if (mov === 'Pagamento de fatura' && r.tipo === 'saida') pagarFatura(W, r.data, r.valor, ops);
       const l = { id: uid(), data: r.data, tipo: 'transf', valor: r.valor, categoria: mov, descricao: r.descricao, meio: r.meio, extId: r.extId, conta: r.conta };
@@ -1054,6 +1104,18 @@ function corrigirMovimentacoes(){
   if (ops.length) api('batch', ops).catch(fail);
   setCfg('movV1', new Date().toISOString().slice(0, 10));
   if (mudou.length) toast(`${mudou.length} pagamento(s) de fatura/caixinha deixaram de contar como gasto`);
+}
+
+function corrigirRendasAMais(){
+  if (cfg('rendaExtraV1', '')) return;
+  const ops = [], rendas = D.Rendas.filter(on);
+  D.Banco.filter(b => String(b.resultado || '') === 'renda fixa (já contada)').forEach(b => {
+    const rf = rendas.find(x => bate(semAcento(b.descricao), termos(x))), amais = rf ? +(n(b.valor) - n(rf.valor)).toFixed(2) : 0;
+    if (!rf || !(n(rf.valor) > 0) || amais < 1 || D.Lancamentos.some(l => l.extId === b.extId + ':extra')) return;
+    const l = extraDeRenda(b, rf, amais); D.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });
+  });
+  if (ops.length){ api('batch', ops).catch(fail); toast(`${ops.length} salário(s) vieram com valor a mais: a diferença agora conta como entrada`); }
+  setCfg('rendaExtraV1', new Date().toISOString().slice(0, 10));
 }
 
 function processarPendentes(){
@@ -1276,6 +1338,7 @@ $('#view').addEventListener('click', e => {
     est: () => setCfg('estrategia', v),
     irTab: () => { tab = v; render(); scrollTo(0, 0); },
     verOrigem: () => { tab = 'extrato'; filtro = { org: v, tipo: '', busca: '' }; render(); scrollTo(0, 0); },
+    detalheLivre,
     verMov: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'transf', busca: '' }; render(); scrollTo(0, 0); },
     verCat: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'saida', busca: v }; render(); scrollTo(0, 0); },
     mesAnt: () => { mesSel = mesMais(mesSel, -1); render(); },
@@ -1308,7 +1371,7 @@ $('#view').addEventListener('change', e => {
 function load(){
   return api('getAll').then(d => {
       D = d; ['Banco', 'Regras', 'Pagamentos', 'Dividas'].forEach(k => D[k] = D[k] || []);
-      render(); processarPendentes(); corrigirMovimentacoes();
+      render(); processarPendentes(); corrigirMovimentacoes(); corrigirRendasAMais();
       const aqui = location.href.split('#')[0];
       if (CONN && location.protocol === 'https:' && cfg('appUrl', '') !== aqui) setCfg('appUrl', aqui); // link do e-mail de lembrete
     })

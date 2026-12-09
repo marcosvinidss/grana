@@ -91,8 +91,8 @@
   .btn.danger{background:transparent;color:var(--bad);border:1px solid #3a1d1d;flex:0 0 auto;padding:14px 18px}
   #toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);
     background:#222226;border:1px solid #333;padding:10px 16px;border-radius:12px;font-size:14px;
-    opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;max-width:90vw;text-align:center}
-  #toast.show{opacity:1}
+    opacity:0;pointer-events:none;transition:opacity .2s;user-select:text;-webkit-user-select:text;z-index:20;max-width:90vw;text-align:center}
+  #toast.show{opacity:1;pointer-events:auto}
   .hint{font-size:12.5px;color:var(--muted);margin:8px 4px 0}
   .loading{padding:80px 0;text-align:center;color:var(--muted)}
 </style>
@@ -188,7 +188,12 @@ const cfg = (k, d) => { const r = D.Config.find(x => x.chave === k); return r ? 
 const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 const dataBR = s => s ? s.slice(8,10) + '/' + s.slice(5,7) : '';
 
-function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
+function toast(msg){
+  const t = $('#toast'), erro = /^erro/i.test(msg);
+  t.textContent = msg; t.classList.add('show'); t.style.borderColor = erro ? 'var(--bad)' : '';
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), erro ? 12000 : 2200);
+  if (erro) t.onclick = () => t.classList.remove('show');
+}
 function fail(e){ console.error(e); if (e && e.auth) return telaConexao(e.message); toast('Erro ao salvar: ' + (e && e.message || e)); load(); }
 
 /* Gravações otimistas: atualiza a tela na hora e salva em segundo plano */

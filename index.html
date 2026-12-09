@@ -185,6 +185,10 @@
     .painel-topo{grid-template-columns:1.25fr 1fr}
     .dash{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
   }
+  .nota{font-size:12.5px;color:var(--muted);background:#18181b;border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin:14px 0 0}
+  .nota b{color:var(--text);font-weight:600}
+  .seg button{white-space:nowrap}
+  @media (max-width:420px){ .seg button{font-size:13px;padding:9px 4px} }
   .loading{padding:80px 0;text-align:center;color:var(--muted)}
 </style>
 </head>
@@ -413,7 +417,7 @@ function grupos(mes){
     if (l.meio === 'cartao') x.cartao = true;
     x.qtd++;
     if (l.tipo === 'entrada') x.entradas += n(l.valor);
-    else { x.saidas += n(l.valor); x.porCat[l.categoria] = (x.porCat[l.categoria] || 0) + n(l.valor); }
+    else if (l.tipo === 'saida'){ x.saidas += n(l.valor); x.porCat[l.categoria] = (x.porCat[l.categoria] || 0) + n(l.valor); }
   });
   return Object.values(g).sort((a, b) => (b.cartao - a.cartao) || (b.saidas - a.saidas));
 }
@@ -505,6 +509,7 @@ function vInicio(){
   const livre = k.sobra;                           // entrou − contas − dívidas − já gasto
   const ac = graficoAcumulado(k, limite);
   const difer = k.gastoMes - ac.antHoje;
+  const movMes = sum(lancMes(k.mes).filter(l => l.tipo === 'transf'), l => l.valor);
 
   // para onde vai o dinheiro que entra no mês
   const partes = [['Contas fixas', k.fixos, COR.s1], ['Dívidas', k.dividas, COR.s2], ['Já gasto', k.gastoMes, COR.s3], ['Livre', Math.max(0, livre), COR.apagado]];
@@ -513,8 +518,10 @@ function vInicio(){
     <div class="lbl">livre até o fim do mês</div>
     <div class="big num ${livre < 0 ? 'neg' : ''}">${brl0(livre)}</div>
     <div class="sub">${livre < 0 ? `você já passou ${brl0(-livre)} do que entra este mês` : `de ${brl0(k.receita)} que entram, depois de contas, dívidas e gastos`}</div>
-    <div class="seg-bar">${partes.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1] / total};background:${p[2]}" ${tip(p[0] + ': ' + brl(p[1]))}></i>`).join('')}</div>
+    <div class="seg-bar" style="margin-top:16px">${partes.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1] / total};background:${p[2]}" ${tip(p[0] + ': ' + brl(p[1]))}></i>`).join('')}</div>
     <div class="leg">${partes.filter(p => p[1] > 0 || p[0] === 'Livre').map(p => `<span><i style="background:${p[2]}"></i>${p[0]} <b class="num">${brl0(p[1])}</b></span>`).join('')}</div>
+    ${movMes ? `<div class="nota">⇄ ${brl0(movMes)} em pagamento de fatura, caixinha e transferências entre suas contas <b>não contam como gasto</b> (as compras do cartão já contaram).
+      <button class="link" data-act="verMov">ver</button></div>` : ''}
   </div>
   <div class="kpis">
     <div class="kpi"><div class="k">Entrou no mês</div><div class="v num pos">${brl0(k.receita)}</div><div class="d">rendas fixas + extras</div></div>
@@ -555,7 +562,7 @@ function vInicio(){
       <span class="dot" style="background:${o.cor}"></span>
       <div class="grow"><div class="t">${esc(l.descricao || l.categoria)}</div>
       <div class="s">${dataBR(l.data)} · ${esc(l.categoria)} · ${esc(o.nome)}</div></div>
-      <div class="num ${l.tipo === 'entrada' ? 'pos' : ''}">${l.tipo === 'entrada' ? '+' : '−'}${brl(l.valor)}</div>
+      <div class="num ${l.tipo === 'entrada' ? 'pos' : l.tipo === 'transf' ? 'mut' : ''}">${l.tipo === 'entrada' ? '+' : l.tipo === 'transf' ? '⇄ ' : '−'}${brl(l.valor)}</div>
     </div>`;
   }).join('') : '<div class="empty">Toque no + para lançar seu primeiro gasto.</div>') + `</div>`;
 
@@ -594,14 +601,15 @@ function filtrados(){
 function tabelaHTML(){
   const ls = filtrados();
   if (!ls.length) return `<div class="empty">Nenhum lançamento ${filtro.busca || filtro.org || filtro.tipo ? 'com esses filtros' : 'neste mês'}.</div>`;
-  const sinal = l => (l.tipo === 'entrada' ? 1 : -1) * n(l.valor);
-  const fmtV = v => `<span class="${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : '−'}${brl(Math.abs(v))}</span>`;
+  const sinal = l => l.tipo === 'transf' ? 0 : (l.tipo === 'entrada' ? 1 : -1) * n(l.valor);
+  const fmtV = v => Math.abs(v) < 0.005 ? '<span class="mut">R$ 0,00</span>' : `<span class="${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : '−'}${brl(Math.abs(v))}</span>`;
+  const celV = l => l.tipo === 'transf' ? `<span class="mut" title="Não conta como gasto">⇄ ${brl(l.valor)}</span>` : fmtV(sinal(l));
   let html = `<div class="tbl"><div class="tr th"><div>Descrição</div><div class="c-cat">Categoria</div><div class="c-org">Cartão / conta</div><div class="v">Valor</div></div>`;
   let dia = '';
   ls.forEach(l => {
     if (l.data !== dia){
       dia = l.data;
-      html += `<div class="tr dia"><div>${diaSemana(dia)}, ${dataBR(dia)}</div><div class="v">${fmtV(sum(ls.filter(x => x.data === dia), sinal))}</div></div>`;
+      html += `<div class="tr dia"><div>${diaSemana(dia)}, ${dataBR(dia)}</div><div class="v">${ls.some(x => x.data === dia && x.tipo !== 'transf') ? fmtV(sum(ls.filter(x => x.data === dia), sinal)) : ''}</div></div>`;
     }
     const o = origem(l);
     html += `<div class="tr l" data-act="editLanc" data-id="${l.id}">
@@ -609,7 +617,7 @@ function tabelaHTML(){
         <div class="sub2">${esc(l.categoria)} · <span class="dot" style="background:${o.cor};width:7px;height:7px;margin:0 4px 0 0"></span>${esc(o.nome)}</div></div>
       <div class="c-cat"><span class="cat">${esc(l.categoria)}</span></div>
       <div class="c-org"><span class="dot" style="background:${o.cor}"></span>${esc(o.nome)}</div>
-      <div class="v">${fmtV(sinal(l))}</div></div>`;
+      <div class="v">${celV(l)}</div></div>`;
   });
   html += `<div class="tr foot"><div>${ls.length} lançamento${ls.length > 1 ? 's' : ''}</div><div class="v">${fmtV(sum(ls, sinal))}</div></div></div>`;
   return html;
@@ -633,6 +641,7 @@ function vExtrato(){
       <button data-act="fTipo" data-v="" class="${!filtro.tipo ? 'on' : ''}">Tudo</button>
       <button data-act="fTipo" data-v="saida" class="${filtro.tipo === 'saida' ? 'on' : ''}">Gastos</button>
       <button data-act="fTipo" data-v="entrada" class="${filtro.tipo === 'entrada' ? 'on' : ''}">Entradas</button>
+      <button data-act="fTipo" data-v="transf" class="${filtro.tipo === 'transf' ? 'on' : ''}">Não é gasto</button>
     </div>
     <input id="busca" class="busca" placeholder="Buscar (ex.: ifood, mercado…)" value="${esc(filtro.busca)}" autocomplete="off" data-1p-ignore data-lpignore="true">
     <div class="tblwrap" id="tbl">${tabelaHTML()}</div>
@@ -646,7 +655,7 @@ function baixarCSV(){
   const ls = filtrados();
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const linhas = [['Data', 'Descrição', 'Categoria', 'Cartão/conta', 'Tipo', 'Valor']].concat(ls.map(l =>
-    [dataBR(l.data) + '/' + l.data.slice(0, 4), l.descricao, l.categoria, origem(l).nome, l.tipo === 'entrada' ? 'Entrada' : 'Gasto',
+    [dataBR(l.data) + '/' + l.data.slice(0, 4), l.descricao, l.categoria, origem(l).nome, l.tipo === 'entrada' ? 'Entrada' : l.tipo === 'transf' ? 'Não é gasto' : 'Gasto',
      ((l.tipo === 'entrada' ? 1 : -1) * n(l.valor)).toFixed(2).replace('.', ',')]));
   const blob = new Blob(['﻿' + linhas.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -843,12 +852,14 @@ function formEdit(table, fields, id, title, defaults){
 function openLanc(l){
   const edit = !!l;
   let st = l ? { ...l } : { tipo:'saida', categoria:'', meio:'pix', data:D.hoje, valor:'', descricao:'' };
-  const cats = () => st.tipo === 'entrada' ? ['Freela', 'Reembolso', 'Outros'] : D.Caixinhas.map(c => c.nome);
+  const cats = () => st.tipo === 'entrada' ? ['Freela', 'Reembolso', 'Outros'] : st.tipo === 'transf' ? CATS_MOV : D.Caixinhas.map(c => c.nome);
   const draw = () => {
     if (!cats().includes(st.categoria)) st.categoria = cats()[0] || 'Outros';
     openSheet(`<h2>${edit ? 'Editar lançamento' : 'Novo lançamento'}</h2>
       <div class="seg"><button data-tp="saida" class="${st.tipo === 'saida' ? 'on' : ''}">Gasto</button>
-        <button data-tp="entrada" class="${st.tipo === 'entrada' ? 'on' : ''}">Entrada</button></div>
+        <button data-tp="entrada" class="${st.tipo === 'entrada' ? 'on' : ''}">Entrada</button>
+        <button data-tp="transf" class="${st.tipo === 'transf' ? 'on' : ''}">Não é gasto</button></div>
+      ${st.tipo === 'transf' ? '<div class="hint">Pagamento de fatura, dinheiro guardado ou tirado da caixinha, transferência entre suas contas. Fica no extrato, mas não conta como gasto nem como entrada.</div>' : ''}
       <input id="lv" class="amount num" inputmode="decimal" placeholder="R$ 0,00" value="${esc(fmtIn(st.valor))}">
       <div class="chips" id="cc">${cats().map(c => `<button class="chip ${c === st.categoria ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       ${st.tipo === 'saida' ? `<div class="chips" id="mm">${[['pix','Pix / débito'],['cartao','Cartão de crédito'],['dinheiro','Dinheiro']]
@@ -869,10 +880,10 @@ function openLanc(l){
       if (!valor) return toast('Digite o valor');
       const o = { id: st.id || uid(), data: st.data || D.hoje, tipo: st.tipo, valor, categoria: st.categoria,
         descricao: st.descricao.trim(), meio: st.tipo === 'entrada' ? '' : st.meio };
-      const mudouCat = edit && l.extId && o.categoria !== l.categoria && o.descricao;
+      const mudouCat = edit && l.extId && o.tipo !== 'transf' && o.categoria !== l.categoria && o.descricao;
       const catAntiga = edit ? l.categoria : '';
       edit ? upd('Lancamentos', l.id, o) : ins('Lancamentos', o);
-      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : 'Gasto registrado');
+      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : st.tipo === 'transf' ? 'Salvo: não conta como gasto' : 'Gasto registrado');
       if (mudouCat) setTimeout(() => sugerirRegra(o, catAntiga), 250);
     };
     if (!edit) setTimeout(() => $('#lv').focus(), 80);
@@ -924,6 +935,31 @@ const diasEntre = (a, b) => Math.abs((new Date(a + 'T12:00') - new Date(b + 'T12
 const fonte = ext => String(ext || '').split(':')[0];
 const catsTodas = () => [...new Set(D.Caixinhas.map(c => c.nome).concat(['Freela', 'Reembolso', 'Outros']))];
 
+/* Movimentações que não são gasto nem renda: pagar a fatura, guardar/resgatar da caixinha, mandar dinheiro entre as suas contas.
+   As compras do cartão já contam no dia em que acontecem; contar o pagamento da fatura de novo seria contar duas vezes. */
+const MOV = [
+  ['Pagamento de fatura', /\b(pagamento|pagto|pgto|pag)\.? (d[aeo] )?fatura|fatura (d[aeo] )?(cartao|nubank|nu\b|inter)|pagamento (d[aeo] )?cartao|nu pagamentos|debito automatico (d[aeo] )?fatura/],
+  ['Caixinha', /caixinha|cofrinho|porquinho|dinheiro (guardado|resgatado)|\bresgate|\baplicacao|\brdb\b|\bcdb\b|poupanca|\binvestimento/],
+  ['Entre minhas contas', /transferencia (entre contas|interna)|entre contas|mesma titularidade/]
+];
+const CATS_MOV = MOV.map(m => m[0]);
+const movimento = desc => { const d = semAcento(desc); const m = MOV.find(x => x[1].test(d)); return m ? m[0] : ''; };
+/* saiu de uma conta sua e entrou noutra (mesmo valor, até 1 dia de diferença) = só mudou de lugar */
+function parTransferencia(l, lista){
+  if (!l.extId || !l.conta || l.meio === 'cartao' || (l.tipo !== 'saida' && l.tipo !== 'entrada')) return null;
+  const cartoes = new Set(lista.filter(x => x.meio === 'cartao').map(x => x.conta));
+  if (cartoes.has(l.conta)) return null;
+  return lista.find(x => x !== l && x.extId && x.conta && x.conta !== l.conta && !cartoes.has(x.conta) && x.meio !== 'cartao'
+    && x.tipo === (l.tipo === 'saida' ? 'entrada' : 'saida') && Math.abs(n(x.valor) - n(l.valor)) < 0.01 && diasEntre(x.data, l.data) <= 1) || null;
+}
+/* marca a "Fatura do cartão" como paga no mês, se existir e ainda não estiver */
+function pagarFatura(W, data, valor, ops){
+  const f = W.Contas.find(c => on(c) && /fatura/.test(semAcento(c.nome))), mes = data.slice(0, 7);
+  if (!f || W.Pagamentos.some(p => String(p.contaId) === String(f.id) && p.mes === mes)) return;
+  const p = { id: uid(), contaId: f.id, mes, data, valor };
+  W.Pagamentos.push(p); ops.push({ op:'insert', t:'Pagamentos', obj:p });
+}
+
 /* A regra que bater com o texto mais longo vence ("mercado livre" ganha de "mercado"). */
 function regraPara(desc, W){
   let best = null;
@@ -945,7 +981,7 @@ function motor(rows, W, overrides){
   for (const r of rows){
     const d = semAcento(r.descricao);
     const regra = regraPara(d, W);
-    let res, cat = '', alvo;
+    let res, cat = '', alvo, mov;
     if (regra && regra.acao === 'ignorar') res = 'ignorado (regra “' + regra.contem + '”)';
     else if (r.tipo === 'saida' && (alvo = alvos.find(a => bate(d, termos(a.x))))){
       const mes = r.data.slice(0, 7), key = alvo.x.id + '|' + mes;
@@ -962,6 +998,12 @@ function motor(rows, W, overrides){
       }
     }
     else if (r.tipo === 'entrada' && rendas.some(x => bate(d, termos(x)))) res = 'renda fixa (já contada)';
+    else if (r.meio !== 'cartao' && (mov = movimento(r.descricao))){
+      if (mov === 'Pagamento de fatura' && r.tipo === 'saida') pagarFatura(W, r.data, r.valor, ops);
+      const l = { id: uid(), data: r.data, tipo: 'transf', valor: r.valor, categoria: mov, descricao: r.descricao, meio: r.meio, extId: r.extId, conta: r.conta };
+      W.Lancamentos.push(l); usados.add(l.id); ops.push({ op:'insert', t:'Lancamentos', obj:l });
+      cat = mov; res = 'não é gasto: ' + mov.toLowerCase();
+    }
     else {
       const dup = W.Lancamentos.find(l => !usados.has(l.id) && l.tipo === r.tipo && Math.abs(n(l.valor) - r.valor) < 0.01
         && diasEntre(l.data, r.data) <= 3 && (!l.extId || fonte(l.extId) !== fonte(r.extId)));
@@ -972,8 +1014,14 @@ function motor(rows, W, overrides){
         cat = overrides[r.extId] || (regra && regra.categoria) || (r.tipo === 'entrada' ? 'Freela' : 'Outros');
         const l = { id: uid(), data: r.data, tipo: r.tipo, valor: r.valor, categoria: cat, descricao: r.descricao,
           meio: r.meio, extId: r.extId, conta: r.conta };
+        const par = parTransferencia(l, W.Lancamentos);
+        if (par){
+          l.tipo = 'transf'; l.categoria = cat = 'Entre minhas contas';
+          Object.assign(par, { tipo: 'transf', categoria: 'Entre minhas contas' });
+          ops.push({ op:'update', t:'Lancamentos', id: par.id, patch: { tipo: 'transf', categoria: 'Entre minhas contas' } });
+        }
         W.Lancamentos.push(l); usados.add(l.id); ops.push({ op:'insert', t:'Lancamentos', obj:l });
-        res = 'novo';
+        res = par ? 'não é gasto: entre minhas contas' : 'novo';
       }
     }
     out.push({ ...r, resultado: res, categoria: cat });
@@ -984,10 +1032,30 @@ function motor(rows, W, overrides){
 function resumoImport(out){
   const c = k => out.filter(o => o.resultado.startsWith(k)).length;
   return [[c('novo'), 'novo(s)'], [c('pagou'), 'conta(s) paga(s)'], [c('já lançado'), 'já lançado(s)'],
-    [c('ignorado') + c('renda') + c('já pago'), 'ignorado(s)']].filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(' · ');
+    [c('não é gasto'), 'fatura/caixinha (não conta como gasto)'], [c('ignorado') + c('renda') + c('já pago'), 'ignorado(s)']].filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(' · ');
 }
 
 /* Transações que o Pluggy trouxe e ainda não foram processadas */
+/* Uma vez só: arruma o que já tinha entrado do banco antes desta regra existir */
+function corrigirMovimentacoes(){
+  if (cfg('movV1', '')) return;
+  const ops = [], mudou = [];
+  D.Lancamentos.filter(l => l.extId && l.meio !== 'cartao' && (l.tipo === 'saida' || l.tipo === 'entrada')).forEach(l => {
+    if (l.tipo === 'transf') return; // já virou par de outro
+    const par = !movimento(l.descricao) && parTransferencia(l, D.Lancamentos);
+    const mov = movimento(l.descricao) || (par ? 'Entre minhas contas' : '');
+    if (!mov) return;
+    if (par){ Object.assign(par, { tipo: 'transf', categoria: mov }); mudou.push(par);
+      ops.push({ op:'update', t:'Lancamentos', id: par.id, patch: { tipo: 'transf', categoria: mov } }); }
+    if (mov === 'Pagamento de fatura' && l.tipo === 'saida') pagarFatura(D, l.data, n(l.valor), ops);
+    Object.assign(l, { tipo: 'transf', categoria: mov }); mudou.push(l);
+    ops.push({ op:'update', t:'Lancamentos', id: l.id, patch: { tipo: 'transf', categoria: mov } });
+  });
+  if (ops.length) api('batch', ops).catch(fail);
+  setCfg('movV1', new Date().toISOString().slice(0, 10));
+  if (mudou.length) toast(`${mudou.length} pagamento(s) de fatura/caixinha deixaram de contar como gasto`);
+}
+
 function processarPendentes(){
   const pend = D.Banco.filter(b => b.status === 'pendente');
   if (!pend.length) return;
@@ -1208,6 +1276,7 @@ $('#view').addEventListener('click', e => {
     est: () => setCfg('estrategia', v),
     irTab: () => { tab = v; render(); scrollTo(0, 0); },
     verOrigem: () => { tab = 'extrato'; filtro = { org: v, tipo: '', busca: '' }; render(); scrollTo(0, 0); },
+    verMov: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'transf', busca: '' }; render(); scrollTo(0, 0); },
     verCat: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'saida', busca: v }; render(); scrollTo(0, 0); },
     mesAnt: () => { mesSel = mesMais(mesSel, -1); render(); },
     mesProx: () => { if (mesSel < ctx().mes){ mesSel = mesMais(mesSel, 1); render(); } },
@@ -1239,7 +1308,7 @@ $('#view').addEventListener('change', e => {
 function load(){
   return api('getAll').then(d => {
       D = d; ['Banco', 'Regras', 'Pagamentos', 'Dividas'].forEach(k => D[k] = D[k] || []);
-      render(); processarPendentes();
+      render(); processarPendentes(); corrigirMovimentacoes();
       const aqui = location.href.split('#')[0];
       if (CONN && location.protocol === 'https:' && cfg('appUrl', '') !== aqui) setCfg('appUrl', aqui); // link do e-mail de lembrete
     })

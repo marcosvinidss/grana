@@ -824,6 +824,18 @@ function configurarPluggy(){
     { k:'clientSecret', label:'Client Secret', type:'senha', ph: st.configurado ? 'deixe vazio para manter o atual' : '' },
     { k:'itens', label:'Item IDs (um por banco, separados por vírgula)', ph:'Ex.: 3f2a…, 9b1c…' }
   ], { clientId: st.clientId, itens: st.itens }, o => {
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    o.clientId = String(o.clientId || '').trim();
+    o.clientSecret = String(o.clientSecret || '').trim();
+    const itens = String(o.itens || '').split(/[\s,;]+/).filter(Boolean);
+    const ruins = itens.filter(i => !UUID.test(i));
+    if (!UUID.test(o.clientId)) return toast('Erro: o Client ID deve ter o formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (está: "' + o.clientId.slice(0, 40) + '")');
+    if (o.clientSecret && (/\s/.test(o.clientSecret) || o.clientSecret.length < 20)) return toast('Erro: o Client Secret parece incompleto (' + o.clientSecret.length + ' caracteres). Os novos começam com pluggy_sk_ e têm 56.');
+    if (!st.configurado && !o.clientSecret) return toast('Erro: cole o Client Secret');
+    if (!itens.length) return toast('Erro: cole os Item IDs');
+    if (ruins.length) return toast('Erro: Item ID em formato errado: "' + ruins[0].slice(0, 40) + '"');
+    if (itens.includes(o.clientId)) return toast('Erro: o Client ID foi colado também como Item ID');
+    o.itens = itens.join(', ');
     toast('Conectando ao banco…');
     api('pluggySalvar', o.clientId, o.clientSecret, o.itens)
       .then(r => { if (r.erro) toast('Erro: ' + r.erro); else { toast(r.novas + ' transações novas'); load(); } })

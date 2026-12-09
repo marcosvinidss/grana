@@ -224,6 +224,7 @@ function testarLembrete() { return lembreteDiario(true); }
 
 function pluggySalvar(clientId, clientSecret, itemIds) {
   const P = PropertiesService.getScriptProperties();
+  P.deleteProperty('PLUGGY_ERRO');
   if (clientId) P.setProperty('PLUGGY_ID', String(clientId).trim());
   if (clientSecret) P.setProperty('PLUGGY_SECRET', String(clientSecret).trim());
   P.setProperty('PLUGGY_ITEMS', String(itemIds || '').trim());
@@ -341,7 +342,11 @@ function plgKey_() {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     payload: JSON.stringify({ clientId: P.getProperty('PLUGGY_ID'), clientSecret: P.getProperty('PLUGGY_SECRET') })
   });
-  if (r.getResponseCode() >= 300) throw new Error('Login no Pluggy falhou (' + r.getResponseCode() + '). Confira Client ID e Secret.');
+  if (r.getResponseCode() >= 300) {
+    let msg = r.getContentText().slice(0, 200);
+    try { const j = JSON.parse(r.getContentText()); msg = [j.codeDescription, j.message].filter(String).join(': '); } catch (e) {}
+    throw new Error('Login no Pluggy falhou (' + r.getResponseCode() + ') ' + msg);
+  }
   const key = JSON.parse(r.getContentText()).apiKey;
   cache.put('plgKey', key, 6000); // a chave vale 2h
   return key;

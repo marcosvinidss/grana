@@ -147,6 +147,44 @@
   .mini:first-child{border-top:0}
   .mini:active{background:#1b1b1e}
   .hint{font-size:12.5px;color:var(--muted);margin:8px 4px 0}
+  body[data-tab=inicio] header, body[data-tab=inicio] main{max-width:1040px}
+  .painel-topo{display:grid;gap:12px;margin-top:14px}
+  .hero2{background:linear-gradient(150deg,#17171a,#111113);border:1px solid var(--line);border-radius:20px;padding:20px 20px 16px}
+  .hero2 .lbl{color:var(--muted);font-size:13px}
+  .hero2 .big{font-size:48px;font-weight:700;letter-spacing:-.04em;line-height:1.05;margin:4px 0 6px}
+  .hero2 .sub{color:var(--muted);font-size:13px}
+  .seg-bar{display:flex;gap:2px;height:12px;margin:18px 0 12px}
+  .seg-bar i{border-radius:4px;min-width:3px}
+  .leg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
+  .leg span{display:inline-flex;align-items:center;gap:6px}
+  .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .leg i.tr{height:0;border-top:2px dashed #8b8b92;border-radius:0}
+  .leg b{color:var(--text);font-weight:600}
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px}
+  .kpi .k{font-size:12px;color:var(--muted)}
+  .kpi .v{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:3px 0 2px}
+  .kpi .d{font-size:12px;color:var(--muted)}
+  .card.pad{padding:14px 16px}
+  .card.pad .leg{margin-bottom:12px}
+  .viz{display:block;overflow:visible;touch-action:pan-y}
+  .viz .ax{fill:#8b8b92;font-size:11px;font-variant-numeric:tabular-nums}
+  .viz .vl{fill:var(--text);font-weight:600}
+  .bh{display:grid;gap:12px}
+  .bh-t{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;margin-bottom:6px}
+  .bh-t > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bh-t > span:last-child{white-space:nowrap}
+  .bh-b{position:relative;height:8px;background:#1d1d21;border-radius:4px}
+  .bh-b i{display:block;height:100%;border-radius:4px;min-width:2px}
+  .bh-b b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--text);border-radius:1px;transform:translateX(-1px)}
+  .bh-l.tap{margin:-4px -6px;padding:4px 6px;border-radius:8px;cursor:pointer}
+  .bh-l.tap:hover{background:#1a1a1d}
+  #tip{position:fixed;z-index:30;pointer-events:none;background:#232327;border:1px solid #34343a;border-radius:10px;
+    padding:7px 10px;font-size:12.5px;white-space:pre-line;font-variant-numeric:tabular-nums;box-shadow:0 6px 20px rgba(0,0,0,.5);display:none;max-width:240px}
+  @media (min-width:900px){
+    .painel-topo{grid-template-columns:1.25fr 1fr}
+    .dash{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  }
   .loading{padding:80px 0;text-align:center;color:var(--muted)}
 </style>
 </head>
@@ -163,6 +201,7 @@
 </nav>
 <div id="sheet" class="hidden"><div class="backdrop"></div><div class="panel" id="panel"></div></div>
 <div id="toast"></div>
+<div id="tip"></div>
 
 <script>
 /* =========================================================
@@ -388,19 +427,103 @@ function navMes(){
     <button data-act="mesProx" aria-label="Próximo mês" ${mesSel >= ctx().mes ? 'disabled' : ''}>›</button></div>`;
 }
 
-/* ---------- Início ---------- */
+/* ---------- Início (painel) ---------- */
+const COR = { s1:'#338ced', s2:'#e76624', s3:'#00a888', apagado:'#3a3a41', grade:'#232327' };
+const larg = () => { const w = ($('#view').clientWidth || 360) - 32; return innerWidth >= 900 ? Math.floor((w - 16) / 2) - 34 : Math.min(w, 528) - 34; };
+const brlK = v => { v = n(v); return Math.abs(v) >= 1000 ? 'R$ ' + (v / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' mil' : brl0(v); };
+const abrevMes = mes => MESES[+mes.slice(5, 7) - 1].slice(0, 3);
+const tip = t => `data-tip="${esc(t)}"`;
+
+/* gasto acumulado dia a dia: este mês x mês passado, com a linha do limite */
+function graficoAcumulado(k, limite){
+  const W = larg(), H = 190, pl = 4, pr = 4, pt = 16, pb = 24;
+  const antes = mesMais(k.mes, -1), diasAnt = new Date(+antes.slice(0, 4), +antes.slice(5, 7), 0).getDate();
+  const acum = (mes, dias) => { const p = Array(dias + 1).fill(0);
+    lancMes(mes).filter(l => l.tipo === 'saida').forEach(l => { const d = +String(l.data).slice(8, 10); if (d <= dias) p[d] += n(l.valor); });
+    for (let i = 1; i <= dias; i++) p[i] += p[i - 1]; return p; };
+  const atual = acum(k.mes, k.diasMes).slice(0, k.dia + 1), ant = acum(antes, diasAnt);
+  const topo = Math.max(1, ...atual, ...ant, limite > 0 ? limite : 0), max = topo * 1.08;
+  const nd = Math.max(k.diasMes, diasAnt);
+  const x = d => pl + (d - 1) / (nd - 1) * (W - pl - pr), y = v => pt + (1 - v / max) * (H - pt - pb);
+  const linha = p => p.slice(1).map((v, i) => (i ? 'L' : 'M') + x(i + 1).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+  let s = `<svg width="${W}" height="${H}" class="viz" role="img" aria-label="Gasto acumulado no mês">`;
+  s += `<line x1="0" x2="${W}" y1="${y(topo / 2)}" y2="${y(topo / 2)}" stroke="${COR.grade}"/>`;
+  s += `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#3a3a41"/>`;
+  if (limite > 0) s += `<line x1="0" x2="${W}" y1="${y(limite)}" y2="${y(limite)}" stroke="#8b8b92" stroke-dasharray="4 4"/>
+    <text x="${W - 2}" y="${y(limite) - 6}" text-anchor="end" class="ax">limite ${brlK(limite)}</text>`;
+  s += `<path d="${linha(ant)}" fill="none" stroke="#6b6b73" stroke-width="2" stroke-linejoin="round"/>`;
+  s += `<path d="${linha(atual)}" fill="none" stroke="${COR.s1}" stroke-width="2.5" stroke-linejoin="round"/>`;
+  s += `<circle cx="${x(k.dia)}" cy="${y(atual[k.dia])}" r="4.5" fill="${COR.s1}" stroke="var(--card)" stroke-width="2"/>`;
+  [1, 10, 20, nd].forEach(d => s += `<text x="${x(d)}" y="${H - 6}" text-anchor="${d === 1 ? 'start' : d === nd ? 'end' : 'middle'}" class="ax">dia ${d}</text>`);
+  s += `<line class="mira" x1="0" x2="0" y1="${pt}" y2="${H - pb}" stroke="#55555c" visibility="hidden"/>`;
+  const passo = (W - pl - pr) / (nd - 1);
+  for (let d = 1; d <= nd; d++){
+    const t = `Dia ${d}\n${nomeMes(k.mes).split(' ')[0]}: ${d <= k.dia ? brl(atual[d]) : '—'}\n${nomeMes(antes).split(' ')[0]}: ${d <= diasAnt ? brl(ant[d]) : '—'}`;
+    s += `<rect x="${x(d) - passo / 2}" y="0" width="${passo}" height="${H - pb}" fill="transparent" ${tip(t)} data-x="${x(d)}"/>`;
+  }
+  s += `</svg>`;
+  const antHoje = ant[Math.min(k.dia, diasAnt)];
+  const legenda = `<div class="leg"><span><i style="background:${COR.s1}"></i>${nomeMes(k.mes).split(' ')[0]} <b class="num">${brl0(atual[k.dia])}</b></span>
+    <span><i style="background:#6b6b73"></i>${nomeMes(antes).split(' ')[0]} até dia ${k.dia} <b class="num">${brl0(antHoje)}</b></span>
+    ${limite > 0 ? '<span><i class="tr"></i>limite para gastos</span>' : ''}</div>`;
+  return { svg: s, legenda, antHoje };
+}
+
+/* barras horizontais: rótulo, valor e barra proporcional */
+function barrasH(itens, corPadrao){
+  const max = Math.max(1, ...itens.map(i => Math.max(i.v, i.lim || 0)));
+  return `<div class="bh">` + itens.map(i => `<div class="bh-l${i.act ? ' tap' : ''}" ${i.act || ''} ${tip(i.tip || i.nome + ': ' + brl(i.v) + (i.lim ? '\nlimite: ' + brl(i.lim) : ''))}>
+    <div class="bh-t"><span>${i.dot ? `<span class="dot" style="background:${i.cor}"></span>` : ''}${esc(i.nome)}</span>
+      <span class="num">${i.lim ? `${brl0(i.v)} <span class="mut">de ${brl0(i.lim)}</span>` : brl(i.v)}${i.lim && i.v > i.lim ? ' <span class="neg">⚠ passou</span>' : ''}</span></div>
+    <div class="bh-b"><i style="width:${i.v / max * 100}%;background:${i.lim && i.v > i.lim ? '#dc3c3d' : i.cor || corPadrao}"></i>${i.lim ? `<b style="left:${i.lim / max * 100}%"></b>` : ''}</div>
+  </div>`).join('') + `</div>`;
+}
+
+/* colunas: gasto total de cada um dos últimos 6 meses */
+function graficoMeses(k){
+  const W = larg(), H = 150, pt = 22, pb = 22, meses = [-5, -4, -3, -2, -1, 0].map(i => mesMais(k.mes, i));
+  const vals = meses.map(m => sum(lancMes(m).filter(l => l.tipo === 'saida'), l => l.valor));
+  const max = Math.max(1, ...vals), bw = Math.min(46, W / 6 - 14), gap = (W - bw * 6) / 6;
+  let s = `<svg width="${W}" height="${H}" class="viz" role="img" aria-label="Gastos por mês">
+    <line x1="0" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#3a3a41"/>`;
+  meses.forEach((m, i) => {
+    const h = vals[i] / max * (H - pt - pb), x = gap / 2 + i * (bw + gap), atual = m === k.mes;
+    if (h > 0) s += `<path d="M${x} ${H - pb}V${H - pb - h + Math.min(4, h)}q0 -${Math.min(4, h)} 4 -${Math.min(4, h)}h${bw - 8}q4 0 4 ${Math.min(4, h)}V${H - pb}z" fill="${atual ? COR.s1 : COR.apagado}"/>`;
+    if (atual || (vals[i] === max && vals[i] > 0)) s += `<text x="${x + bw / 2}" y="${H - pb - h - 7}" text-anchor="middle" class="ax vl">${brlK(vals[i])}</text>`;
+    s += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" class="ax${atual ? ' vl' : ''}">${abrevMes(m)}</text>
+      <rect x="${x - gap / 2}" y="0" width="${bw + gap}" height="${H - pb}" fill="transparent" ${tip(nomeMes(m) + ': ' + brl(vals[i]) + (atual ? ' (até hoje)' : ''))}/>`;
+  });
+  return s + `</svg>`;
+}
+
 function vInicio(){
   const k = calc();
-  const cls = k.restaHoje < 0 ? 'neg' : k.restaHoje < k.porDia * 0.25 ? 'wrn' : '';
   const alertas = k.venc.filter(v => !v.pago && v.falta <= v.avisar);
-  const gastoAteOntem = k.gastoMes - k.gastoHoje;
-  const livre = k.porDia * k.diasRest;
+  const abertas = k.venc.filter(v => !v.pago && v.noCalculo);
+  const faltaPagar = sum(abertas, v => v.valor);
+  const limite = k.receita - k.compromissos;      // o que dá para gastar no mês sem deixar conta para trás
+  const livre = k.sobra;                           // entrou − contas − dívidas − já gasto
+  const ac = graficoAcumulado(k, limite);
+  const difer = k.gastoMes - ac.antHoje;
 
-  let h = `<section class="hero">
-    <div class="lbl">você pode gastar hoje</div>
-    <div class="big num ${cls}">${brl0(k.restaHoje)}</div>
-    <div class="sub num">${k.gastoHoje ? 'já gastou ' + brl(k.gastoHoje) + ' hoje · ' : ''}faltam ${k.diasRest} dia${k.diasRest > 1 ? 's' : ''} para o mês acabar</div>
-  </section>`;
+  // para onde vai o dinheiro que entra no mês
+  const partes = [['Contas fixas', k.fixos, COR.s1], ['Dívidas', k.dividas, COR.s2], ['Já gasto', k.gastoMes, COR.s3], ['Livre', Math.max(0, livre), COR.apagado]];
+  const total = Math.max(1, sum(partes, p => p[1]));
+  let h = `<section class="painel-topo"><div class="hero2">
+    <div class="lbl">livre até o fim do mês</div>
+    <div class="big num ${livre < 0 ? 'neg' : ''}">${brl0(livre)}</div>
+    <div class="sub">${livre < 0 ? `você já passou ${brl0(-livre)} do que entra este mês` : `de ${brl0(k.receita)} que entram, depois de contas, dívidas e gastos`}</div>
+    <div class="seg-bar">${partes.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1] / total};background:${p[2]}" ${tip(p[0] + ': ' + brl(p[1]))}></i>`).join('')}</div>
+    <div class="leg">${partes.filter(p => p[1] > 0 || p[0] === 'Livre').map(p => `<span><i style="background:${p[2]}"></i>${p[0]} <b class="num">${brl0(p[1])}</b></span>`).join('')}</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="k">Entrou no mês</div><div class="v num pos">${brl0(k.receita)}</div><div class="d">rendas fixas + extras</div></div>
+    <div class="kpi"><div class="k">Gasto no mês</div><div class="v num">${brl0(k.gastoMes)}</div>
+      <div class="d">${!ac.antHoje ? 'sem mês anterior para comparar' : `<span class="${difer > 0 ? 'neg' : 'pos'}">${difer > 0 ? '▲' : '▼'} ${brl0(Math.abs(difer))}</span> ${difer > 0 ? 'a mais' : 'a menos'} que no mês passado até hoje`}</div></div>
+    <div class="kpi tap" data-act="irTab" data-v="contas"><div class="k">Falta pagar</div><div class="v num ${faltaPagar ? 'wrn' : abertas.length ? '' : 'pos'}">${brl0(faltaPagar)}</div>
+      <div class="d">${abertas.length ? abertas.length + (abertas.length > 1 ? ' contas em aberto' : ' conta em aberto') : 'tudo pago ✓'}</div></div>
+    <div class="kpi"><div class="k">Média por dia</div><div class="v num">${brl0(Math.max(0, k.porDia))}</div><div class="d">para chegar ao fim do mês</div></div>
+  </div></section>`;
 
   if (alertas.length){
     h += `<h3>Pagar agora</h3><div class="card">` + alertas.map(v => `<div class="row">
@@ -408,36 +531,25 @@ function vInicio(){
       ${statusPill(v)}</div>`).join('') + `</div>`;
   }
 
-  h += `<h3>Como chegamos nesse número</h3><div class="card num">
-    <div class="conta-linha"><span>Entradas do mês<small>rendas fixas + extras</small></span><span class="pos">+ ${brl(k.receita)}</span></div>
-    <div class="conta-linha"><span>Contas fixas</span><span>− ${brl(k.fixos)}</span></div>
-    ${k.dividas ? `<div class="conta-linha"><span>Dívidas<small>parcelas + extra para quitar</small></span><span>− ${brl(k.dividas)}</span></div>` : ''}
-    <div class="conta-linha"><span>Gastos até ontem</span><span>− ${brl(gastoAteOntem)}</span></div>
-    <div class="conta-linha tot"><span>Sobra para o resto do mês</span><span class="${livre < 0 ? 'neg' : ''}">${brl(livre)}</span></div>
-    <div class="conta-linha"><span class="mut">÷ ${k.diasRest} dia${k.diasRest > 1 ? 's' : ''} = por dia</span><span>${brl(k.porDia)}</span></div>
-  </div>`;
+  // coluna A: evolução no tempo
+  let a = `<h3>Gasto acumulado no mês</h3><div class="card pad">${ac.legenda}${ac.svg}</div>`;
+  a += `<h3>Gastos dos últimos 6 meses</h3><div class="card pad">${graficoMeses(k)}</div>`;
 
-  const gs = grupos(k.mes);
-  h += `<h3>Por cartão e conta <button class="link" data-act="irTab" data-v="cartoes">ver tudo</button></h3><div class="card">` +
-    (gs.length ? gs.map(g => `<div class="mini" data-act="verOrigem" data-v="${esc(g.nome)}">
-      <span class="dot" style="background:${g.cor}"></span>
-      <div class="grow"><div class="t">${esc(g.nome)}</div><div class="s">${g.manual ? 'à mão' : g.cartao ? 'cartão' : 'conta'} · ${g.qtd} ${g.qtd > 1 ? 'itens' : 'item'}</div></div>
-      <div class="num">${g.saidas ? '−' + brl(g.saidas) : '<span class="pos">+' + brl(g.entradas) + '</span>'}</div></div>`).join('')
-      : '<div class="empty">Nenhum lançamento neste mês ainda.</div>') + `</div>`;
-
+  // coluna B: composição
   const porCat = {};
-  k.saidas.forEach(l => porCat[l.categoria] = (porCat[l.categoria] || 0) + n(l.valor));
-  h += `<h3>Gastos por categoria</h3><div class="card">` + (D.Caixinhas.length ? D.Caixinhas.map(cx => {
-    const g = porCat[cx.nome] || 0, lim = n(cx.limite), pct = lim ? Math.min(100, g / lim * 100) : 0;
-    const col = g > lim ? 'var(--bad)' : pct > 80 ? 'var(--warn)' : 'var(--acc)';
-    return `<div class="row"><div class="grow">
-      <div style="display:flex;justify-content:space-between"><span>${esc(cx.nome)}</span>
-      <span class="num ${g > lim ? 'neg' : 'mut'}" style="font-size:13px">${brl0(g)} de ${brl0(lim)}</span></div>
-      <div class="bar"><i style="width:${pct}%;background:${col}"></i></div></div></div>`;
-  }).join('') : '<div class="empty">Sem caixinhas.</div>') + `</div>`;
+  k.saidas.forEach(l => { const c = l.categoria || 'Outros'; porCat[c] = (porCat[c] || 0) + n(l.valor); });
+  const lims = Object.fromEntries(D.Caixinhas.map(c => [c.nome, n(c.limite)]));
+  const cats = Object.entries(porCat).sort((x, y) => y[1] - x[1]).map(([nome, v]) => ({ nome, v, lim: lims[nome] || 0,
+    act: `data-act="verCat" data-v="${esc(nome)}"` }));
+  if (cats.length > 7){ const resto = cats.splice(6); cats.push({ nome: resto.length + ' outras', v: sum(resto, c => c.v) }); }
+  let b = `<h3>Para onde foi o dinheiro</h3><div class="card pad">${cats.length ? barrasH(cats, COR.s1) : '<div class="empty">Nenhum gasto neste mês ainda.</div>'}</div>`;
+  const gs = grupos(k.mes).filter(g => g.saidas > 0).sort((x, y) => y.saidas - x.saidas);
+  b += `<h3>Por cartão e conta <button class="link" data-act="irTab" data-v="cartoes">detalhes</button></h3><div class="card pad">` +
+    (gs.length ? barrasH(gs.map(g => ({ nome: g.nome, v: g.saidas, cor: g.cor, dot: true, act: `data-act="verOrigem" data-v="${esc(g.nome)}"`,
+      tip: `${g.nome}: ${brl(g.saidas)}\n${g.qtd} ${g.qtd > 1 ? 'lançamentos' : 'lançamento'}` }))) : '<div class="empty">Nenhum gasto neste mês ainda.</div>') + `</div>`;
 
-  const ult = D.Lancamentos.slice().sort((a,b) => (b.data + b.id).localeCompare(a.data + a.id)).slice(0, 6);
-  h += `<h3>Últimos lançamentos <button class="link" data-act="irTab" data-v="extrato">ver extrato</button></h3><div class="card">` + (ult.length ? ult.map(l => {
+  const ult = D.Lancamentos.slice().sort((x, y) => (y.data + y.id).localeCompare(x.data + x.id)).slice(0, 5);
+  b += `<h3>Últimos lançamentos <button class="link" data-act="irTab" data-v="extrato">ver extrato</button></h3><div class="card">` + (ult.length ? ult.map(l => {
     const o = origem(l);
     return `<div class="row tap" data-act="editLanc" data-id="${l.id}">
       <span class="dot" style="background:${o.cor}"></span>
@@ -446,8 +558,29 @@ function vInicio(){
       <div class="num ${l.tipo === 'entrada' ? 'pos' : ''}">${l.tipo === 'entrada' ? '+' : '−'}${brl(l.valor)}</div>
     </div>`;
   }).join('') : '<div class="empty">Toque no + para lançar seu primeiro gasto.</div>') + `</div>`;
-  return h;
+
+  return h + `<div class="dash"><div>${a}</div><div>${b}</div></div>`;
 }
+
+/* dica ao passar o mouse / tocar num gráfico */
+(function(){
+  const T = () => $('#tip');
+  const esconder = () => { T().style.display = 'none'; document.querySelectorAll('.viz .mira').forEach(m => m.setAttribute('visibility', 'hidden')); };
+  const mostrar = e => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el){ esconder(); return; }
+    const t = T(); t.textContent = el.dataset.tip; t.style.display = 'block';
+    const r = t.getBoundingClientRect();
+    t.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, e.clientX - r.width / 2)) + 'px';
+    t.style.top = Math.max(8, e.clientY - r.height - 14) + 'px';
+    const mira = el.closest('svg')?.querySelector('.mira');
+    if (mira && el.dataset.x){ mira.setAttribute('x1', el.dataset.x); mira.setAttribute('x2', el.dataset.x); mira.setAttribute('visibility', 'visible'); }
+  };
+  document.addEventListener('pointermove', mostrar);
+  document.addEventListener('pointerdown', mostrar);
+  addEventListener('scroll', esconder, { passive: true });
+  let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (D && tab === 'inicio') render(); }, 150); });
+})();
 
 /* ---------- Extrato (planilha) ---------- */
 function filtrados(){
@@ -1075,6 +1208,7 @@ $('#view').addEventListener('click', e => {
     est: () => setCfg('estrategia', v),
     irTab: () => { tab = v; render(); scrollTo(0, 0); },
     verOrigem: () => { tab = 'extrato'; filtro = { org: v, tipo: '', busca: '' }; render(); scrollTo(0, 0); },
+    verCat: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'saida', busca: v }; render(); scrollTo(0, 0); },
     mesAnt: () => { mesSel = mesMais(mesSel, -1); render(); },
     mesProx: () => { if (mesSel < ctx().mes){ mesSel = mesMais(mesSel, 1); render(); } },
     fOrg: () => { filtro.org = v; render(); },

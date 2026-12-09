@@ -322,8 +322,15 @@ function vencimentos(){
   }).sort((a,b) => a.dia - b.dia);
 }
 
-/* O salário já caiu este mês? Procura no que veio do banco. */
+/* Alguém te pagou de volta algo que você comprou no seu cartão: abate dos gastos, não é renda */
+const reembolso = l => l.tipo === 'entrada' && l.categoria === 'Reembolso';
+/* quanto cada lançamento pesa no gasto (compra soma, reembolso desconta) */
+const pesoGasto = l => l.tipo === 'saida' ? n(l.valor) : reembolso(l) ? -n(l.valor) : 0;
+
+/* O salário já caiu este mês? Procura nos lançamentos e no que veio do banco. */
 function rendaRecebida(r, mes){
+  const ls = D.Lancamentos.filter(l => l.tipo === 'renda' && l.categoria === r.nome && String(l.data).startsWith(mes));
+  if (ls.length) return { data: String(ls[0].data).slice(0, 10), valor: sum(ls, l => l.valor) };
   const t = termos(r);
   const b = (D.Banco || []).find(b => String(b.data).startsWith(mes) && String(b.resultado || '').startsWith('renda fixa') && bate(semAcento(b.descricao), t));
   return b ? { data: String(b.data).slice(0, 10), valor: n(b.valor) } : null;
@@ -333,7 +340,8 @@ function calc(){
   const c = ctx();
   const lm = D.Lancamentos.filter(l => String(l.data).startsWith(c.mes));
   const rendasFixas = sum(D.Rendas.filter(on), r => { const rec = rendaRecebida(r, c.mes); return rec ? Math.min(n(r.valor) || rec.valor, rec.valor) : r.valor; });
-  const extras = sum(lm.filter(l => l.tipo === 'entrada'), l => l.valor);
+  const extras = sum(lm.filter(l => l.tipo === 'entrada' && !reembolso(l)), l => l.valor);
+  const reembs = lm.filter(reembolso), reembolsos = sum(reembs, l => l.valor);
   const receita = rendasFixas + extras;
 
   const venc = vencimentos();
@@ -347,13 +355,14 @@ function calc(){
   const compromissos = fixos + dividas;
 
   const saidas = lm.filter(l => l.tipo === 'saida');
-  const gastoAteOntem = sum(saidas.filter(l => l.data < c.hoje), l => l.valor);
-  const gastoHoje = sum(saidas.filter(l => l.data === c.hoje), l => l.valor);
+  const gastoBruto = sum(saidas, l => l.valor);
+  const gastoAteOntem = sum(saidas.filter(l => l.data < c.hoje), l => l.valor) - sum(reembs.filter(l => l.data < c.hoje), l => l.valor);
+  const gastoHoje = sum(saidas.filter(l => l.data === c.hoje), l => l.valor) - sum(reembs.filter(l => l.data === c.hoje), l => l.valor);
   const gastoMes = gastoAteOntem + gastoHoje;
 
   const livre = receita - compromissos - gastoAteOntem;
   const porDia = livre / c.diasRest;
-  return { ...c, receita, rendasFixas, extras, fixos, dividas, compromissos, gastoHoje, gastoMes,
+  return { ...c, receita, rendasFixas, extras, reembolsos, gastoBruto, fixos, dividas, compromissos, gastoHoje, gastoMes,
     porDia, restaHoje: porDia - gastoHoje, sobra: receita - compromissos - gastoMes, saidas, venc,
     cartaoMes: sum(saidas.filter(l => l.meio === 'cartao'), l => l.valor) };
 }
@@ -423,7 +432,7 @@ function grupos(mes){
     const x = g[o.nome] = g[o.nome] || { ...o, cartao: false, saidas: 0, entradas: 0, qtd: 0, porCat: {} };
     if (l.meio === 'cartao') x.cartao = true;
     x.qtd++;
-    if (l.tipo === 'entrada') x.entradas += n(l.valor);
+    if (l.tipo === 'entrada' || l.tipo === 'renda') x.entradas += n(l.valor);
     else if (l.tipo === 'saida'){ x.saidas += n(l.valor); x.porCat[l.categoria] = (x.porCat[l.categoria] || 0) + n(l.valor); }
   });
   return Object.values(g).sort((a, b) => (b.cartao - a.cartao) || (b.saidas - a.saidas));
@@ -450,7 +459,7 @@ function graficoAcumulado(k, limite){
   const W = larg(), H = 190, pl = 4, pr = 4, pt = 16, pb = 24;
   const antes = mesMais(k.mes, -1), diasAnt = new Date(+antes.slice(0, 4), +antes.slice(5, 7), 0).getDate();
   const acum = (mes, dias) => { const p = Array(dias + 1).fill(0);
-    lancMes(mes).filter(l => l.tipo === 'saida').forEach(l => { const d = +String(l.data).slice(8, 10); if (d <= dias) p[d] += n(l.valor); });
+    lancMes(mes).forEach(l => { const d = +String(l.data).slice(8, 10); if (d <= dias) p[d] += pesoGasto(l); });
     for (let i = 1; i <= dias; i++) p[i] += p[i - 1]; return p; };
   const atual = acum(k.mes, k.diasMes).slice(0, k.dia + 1), ant = acum(antes, diasAnt);
   const topo = Math.max(1, ...atual, ...ant, limite > 0 ? limite : 0), max = topo * 1.08;
@@ -493,7 +502,7 @@ function barrasH(itens, corPadrao){
 /* colunas: gasto total de cada um dos últimos 6 meses */
 function graficoMeses(k){
   const W = larg(), H = 150, pt = 22, pb = 22, meses = [-5, -4, -3, -2, -1, 0].map(i => mesMais(k.mes, i));
-  const vals = meses.map(m => sum(lancMes(m).filter(l => l.tipo === 'saida'), l => l.valor));
+  const vals = meses.map(m => Math.max(0, sum(lancMes(m), pesoGasto)));
   const max = Math.max(1, ...vals), bw = Math.min(46, W / 6 - 14), gap = (W - bw * 6) / 6;
   let s = `<svg width="${W}" height="${H}" class="viz" role="img" aria-label="Gastos por mês">
     <line x1="0" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#3a3a41"/>`;
@@ -533,6 +542,7 @@ function vInicio(){
   <div class="kpis">
     <div class="kpi"><div class="k">Entrou no mês</div><div class="v num pos">${brl0(k.receita)}</div><div class="d">rendas fixas + extras</div></div>
     <div class="kpi"><div class="k">Gasto no mês</div><div class="v num">${brl0(k.gastoMes)}</div>
+      ${k.reembolsos ? `<div class="d">já tirando ${brl0(k.reembolsos)} que te pagaram de volta</div>` : ''}
       <div class="d">${!ac.antHoje ? 'sem mês anterior para comparar' : `<span class="${difer > 0 ? 'neg' : 'pos'}">${difer > 0 ? '▲' : '▼'} ${brl0(Math.abs(difer))}</span> ${difer > 0 ? 'a mais' : 'a menos'} que no mês passado até hoje`}</div></div>
     <div class="kpi tap" data-act="irTab" data-v="contas"><div class="k">Falta pagar</div><div class="v num ${faltaPagar ? 'wrn' : abertas.length ? '' : 'pos'}">${brl0(faltaPagar)}</div>
       <div class="d">${abertas.length ? abertas.length + (abertas.length > 1 ? ' contas em aberto' : ' conta em aberto') : 'tudo pago ✓'}</div></div>
@@ -569,7 +579,7 @@ function vInicio(){
       <span class="dot" style="background:${o.cor}"></span>
       <div class="grow"><div class="t">${esc(l.descricao || l.categoria)}</div>
       <div class="s">${dataBR(l.data)} · ${esc(l.categoria)} · ${esc(o.nome)}</div></div>
-      <div class="num ${l.tipo === 'entrada' ? 'pos' : l.tipo === 'transf' ? 'mut' : ''}">${l.tipo === 'entrada' ? '+' : l.tipo === 'transf' ? '⇄ ' : '−'}${brl(l.valor)}</div>
+      <div class="num ${l.tipo === 'entrada' || l.tipo === 'renda' ? 'pos' : l.tipo === 'transf' ? 'mut' : ''}">${l.tipo === 'entrada' || l.tipo === 'renda' ? '+' : l.tipo === 'transf' ? '⇄ ' : '−'}${brl(l.valor)}</div>
     </div>`;
   }).join('') : '<div class="empty">Toque no + para lançar seu primeiro gasto.</div>') + `</div>`;
 
@@ -585,7 +595,7 @@ function detalheLivre(){
     return ln(esc(r.nome), '+ ' + brl(v), rec ? `<span class="pos">✓ caiu dia ${+rec.data.slice(8)}</span>${rec.valor < n(r.valor) ? ' · veio ' + brl(rec.valor) + ' (cadastrado ' + brl(r.valor) + ')' : ''}`
       : `ainda não caiu · previsto dia ${r.dia || '?'}`, 'pos');
   }).join('');
-  const extras = lancMes(k.mes).filter(l => l.tipo === 'entrada').sort((a, b) => a.data.localeCompare(b.data))
+  const extras = lancMes(k.mes).filter(l => l.tipo === 'entrada' && !reembolso(l)).sort((a, b) => a.data.localeCompare(b.data))
     .map(l => ln(esc(l.descricao || l.categoria), '+ ' + brl(l.valor), dataBR(l.data) + ' · ' + esc(l.categoria), 'pos')).join('');
   const contas = k.venc.filter(v => v.tipo === 'conta' && v.noCalculo)
     .map(v => ln(esc(v.nome), '− ' + brl(v.pago ? v.pago.valor : v.valor), v.pago ? '✓ paga' : 'dia ' + v.dia)).join('');
@@ -601,7 +611,8 @@ function detalheLivre(){
     ${k.dividas ? `<h3>Dívidas <span class="num">− ${brl(k.dividas)}</span></h3><div class="card num">${divs}
       ${extraDiv > 0.5 ? ln('Extra para quitar mais rápido', '− ' + brl(extraDiv), 'meta em Ajustes') : ''}</div>` : ''}
     <h3>Gastos do mês <span class="num">− ${brl(k.gastoMes)}</span></h3><div class="card num">
-      ${ln('Compras, pix e débitos', '− ' + brl(k.gastoMes), 'pagamento de fatura e caixinha não entram aqui')}</div>
+      ${ln('Compras, pix e débitos', '− ' + brl(k.gastoBruto), 'pagamento de fatura e caixinha não entram aqui')}
+      ${lancMes(k.mes).filter(reembolso).map(l => ln(esc(l.descricao || 'Reembolso'), '+ ' + brl(l.valor), dataBR(l.data) + ' · te pagaram de volta', 'pos')).join('')}</div>
     <div class="card num" style="margin-top:16px">${ln('<b>Livre até o fim do mês</b>', `<b class="${livre < 0 ? 'neg' : ''}">${brl(livre)}</b>`, k.diasRest + ' dias restantes · ' + brl(Math.max(0, k.porDia)) + ' por dia')}</div>
     <div class="hint">Algum valor errado? Rendas e contas mudam em <b>Ajustes</b> e <b>Contas</b>; lançamentos, tocando neles no <b>Extrato</b>.</div>
     <div class="actions"><button class="btn" onclick="closeSheet()">Entendi</button></div>`);
@@ -632,14 +643,14 @@ function filtrados(){
   const b = semAcento(filtro.busca);
   return lancMes(mesSel).filter(l =>
     (!filtro.org || origem(l).nome === filtro.org) &&
-    (!filtro.tipo || l.tipo === filtro.tipo) &&
+    (!filtro.tipo || l.tipo === filtro.tipo || (filtro.tipo === 'entrada' && l.tipo === 'renda')) &&
     (!b || semAcento(l.descricao + ' ' + l.categoria + ' ' + (l.conta || '')).includes(b))
   ).sort((a, b) => (b.data + b.id).localeCompare(a.data + a.id));
 }
 function tabelaHTML(){
   const ls = filtrados();
   if (!ls.length) return `<div class="empty">Nenhum lançamento ${filtro.busca || filtro.org || filtro.tipo ? 'com esses filtros' : 'neste mês'}.</div>`;
-  const sinal = l => l.tipo === 'transf' ? 0 : (l.tipo === 'entrada' ? 1 : -1) * n(l.valor);
+  const sinal = l => l.tipo === 'transf' ? 0 : (l.tipo === 'entrada' || l.tipo === 'renda' ? 1 : -1) * n(l.valor);
   const fmtV = v => Math.abs(v) < 0.005 ? '<span class="mut">R$ 0,00</span>' : `<span class="${v > 0 ? 'pos' : ''}">${v > 0 ? '+' : '−'}${brl(Math.abs(v))}</span>`;
   const celV = l => l.tipo === 'transf' ? `<span class="mut" title="Não conta como gasto">⇄ ${brl(l.valor)}</span>` : fmtV(sinal(l));
   let html = `<div class="tbl"><div class="tr th"><div>Descrição</div><div class="c-cat">Categoria</div><div class="c-org">Cartão / conta</div><div class="v">Valor</div></div>`;
@@ -662,7 +673,7 @@ function tabelaHTML(){
 }
 function vExtrato(){
   const lm = lancMes(mesSel);
-  const ent = sum(lm.filter(l => l.tipo === 'entrada'), l => l.valor), sai = sum(lm.filter(l => l.tipo === 'saida'), l => l.valor);
+  const ent = sum(lm.filter(l => l.tipo === 'entrada' || l.tipo === 'renda'), l => l.valor), sai = sum(lm.filter(l => l.tipo === 'saida'), l => l.valor);
   const gs = grupos(mesSel);
   if (filtro.org && !gs.some(g => g.nome === filtro.org)) filtro.org = '';
   return navMes() + `
@@ -693,8 +704,8 @@ function baixarCSV(){
   const ls = filtrados();
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const linhas = [['Data', 'Descrição', 'Categoria', 'Cartão/conta', 'Tipo', 'Valor']].concat(ls.map(l =>
-    [dataBR(l.data) + '/' + l.data.slice(0, 4), l.descricao, l.categoria, origem(l).nome, l.tipo === 'entrada' ? 'Entrada' : l.tipo === 'transf' ? 'Não é gasto' : 'Gasto',
-     ((l.tipo === 'entrada' ? 1 : -1) * n(l.valor)).toFixed(2).replace('.', ',')]));
+    [dataBR(l.data) + '/' + l.data.slice(0, 4), l.descricao, l.categoria, origem(l).nome, l.tipo === 'entrada' ? 'Entrada' : l.tipo === 'renda' ? 'Salário' : l.tipo === 'transf' ? 'Não é gasto' : 'Gasto',
+     ((l.tipo === 'entrada' || l.tipo === 'renda' ? 1 : l.tipo === 'transf' ? 0 : -1) * n(l.valor)).toFixed(2).replace('.', ',')]));
   const blob = new Blob(['﻿' + linhas.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'grana-' + mesSel + '.csv'; a.click();
@@ -890,13 +901,19 @@ function formEdit(table, fields, id, title, defaults){
 function openLanc(l){
   const edit = !!l;
   let st = l ? { ...l } : { tipo:'saida', categoria:'', meio:'pix', data:D.hoje, valor:'', descricao:'' };
-  const cats = () => st.tipo === 'entrada' ? ['Freela', 'Reembolso', 'Outros'] : st.tipo === 'transf' ? CATS_MOV : D.Caixinhas.map(c => c.nome);
+  const cats = () => st.tipo === 'entrada' ? ['Freela', 'Reembolso', 'Outros'] : st.tipo === 'transf' ? CATS_MOV
+    : st.tipo === 'renda' ? D.Rendas.map(r => r.nome) : D.Caixinhas.map(c => c.nome);
   const draw = () => {
     if (!cats().includes(st.categoria)) st.categoria = cats()[0] || 'Outros';
     openSheet(`<h2>${edit ? 'Editar lançamento' : 'Novo lançamento'}</h2>
       <div class="seg"><button data-tp="saida" class="${st.tipo === 'saida' ? 'on' : ''}">Gasto</button>
         <button data-tp="entrada" class="${st.tipo === 'entrada' ? 'on' : ''}">Entrada</button>
-        <button data-tp="transf" class="${st.tipo === 'transf' ? 'on' : ''}">Não é gasto</button></div>
+        <button data-tp="transf" class="${st.tipo === 'transf' ? 'on' : ''}">Não é gasto</button>
+        ${st.tipo === 'renda' ? '<button data-tp="renda" class="on">Salário</button>' : ''}</div>
+      ${st.tipo === 'renda' ? '<div class="hint">Salário que já estava previsto nas rendas fixas: não conta duas vezes.</div>' : ''}
+      ${st.tipo === 'entrada' && st.categoria === 'Reembolso' ? '<div class="hint">Alguém te pagou de volta uma compra que você fez para ela: esse valor é descontado dos seus gastos, não conta como renda.</div>' : ''}
+      ${edit && l.tipo === 'entrada' && D.Rendas.some(on) ? `<div class="hint" style="margin-top:12px">É o pagamento de um dos seus salários fixos?</div>
+        <div class="chips">${D.Rendas.filter(on).map(r => `<button class="chip" data-sal="${esc(r.id)}">É o salário ${esc(r.nome)}</button>`).join('')}</div>` : ''}
       ${st.tipo === 'transf' ? '<div class="hint">Pagamento de fatura, dinheiro guardado ou tirado da caixinha, transferência entre suas contas. Fica no extrato, mas não conta como gasto nem como entrada.</div>' : ''}
       <input id="lv" class="amount num" inputmode="decimal" placeholder="R$ 0,00" value="${esc(fmtIn(st.valor))}">
       <div class="chips" id="cc">${cats().map(c => `<button class="chip ${c === st.categoria ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -910,6 +927,7 @@ function openLanc(l){
     document.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { keep(); st.tipo = b.dataset.tp; draw(); });
     document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { keep(); st.categoria = b.dataset.c; draw(); });
     document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { keep(); st.meio = b.dataset.m; draw(); });
+    document.querySelectorAll('[data-sal]').forEach(b => b.onclick = () => { closeSheet(); marcarComoSalario(l, D.Rendas.find(r => String(r.id) === b.dataset.sal)); });
     $('#lCancel').onclick = closeSheet;
     if (edit) $('#lDel').onclick = () => { if (confirm('Excluir este lançamento?')){ del('Lancamentos', l.id); closeSheet(); } };
     $('#lSave').onclick = () => {
@@ -918,15 +936,37 @@ function openLanc(l){
       if (!valor) return toast('Digite o valor');
       const o = { id: st.id || uid(), data: st.data || D.hoje, tipo: st.tipo, valor, categoria: st.categoria,
         descricao: st.descricao.trim(), meio: st.tipo === 'entrada' ? '' : st.meio };
-      const mudouCat = edit && l.extId && o.tipo !== 'transf' && o.categoria !== l.categoria && o.descricao;
+      const mudouCat = edit && l.extId && o.tipo !== 'transf' && o.tipo !== 'renda' && o.categoria !== l.categoria && o.descricao;
       const catAntiga = edit ? l.categoria : '';
       edit ? upd('Lancamentos', l.id, o) : ins('Lancamentos', o);
-      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : st.tipo === 'transf' ? 'Salvo: não conta como gasto' : 'Gasto registrado');
+      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : st.tipo === 'transf' ? 'Salvo: não conta como gasto' : st.tipo === 'renda' ? 'Salário salvo' : 'Gasto registrado');
       if (mudouCat) setTimeout(() => sugerirRegra(o, catAntiga), 250);
     };
     if (!edit) setTimeout(() => $('#lv').focus(), 80);
   };
   draw();
+}
+
+/* "Isso é o meu salário": ensina o nome que aparece no extrato e corrige as entradas parecidas */
+function marcarComoSalario(l, r){
+  const sug = semAcento(l.descricao).replace(/[^a-z ]/g, ' ').split(' ')
+    .filter(w => w.length > 2 && !/^(pix|recebido|recebida|transferencia|ted|doc|de|da|do|para|via|ltda|conta|enviado)$/.test(w)).slice(0, 2).join(' ');
+  const termo = semAcento(prompt(`Daqui pra frente, quando o extrato tiver este texto, é o salário "${r.nome}".\n(pode ser só o primeiro nome de quem paga)`, sug) || '');
+  if (!termo) return;
+  const pal = String(r.palavras || '').trim();
+  upd('Rendas', r.id, { palavras: (pal ? pal + ', ' : '') + termo });
+  const alvos = D.Lancamentos.filter(x => x.tipo === 'entrada' && (x === l || (x.extId && !String(x.extId).endsWith(':extra') && semAcento(x.descricao).includes(termo))));
+  const ops = [];
+  alvos.forEach(x => {
+    const amais = +(n(x.valor) - n(r.valor)).toFixed(2), patch = { tipo: 'renda', categoria: r.nome };
+    if (n(r.valor) > 0 && amais >= 1){
+      patch.valor = n(r.valor);
+      const e = extraDeRenda(x, r, amais); D.Lancamentos.push(e); ops.push({ op:'insert', t:'Lancamentos', obj:e });
+    }
+    Object.assign(x, patch); ops.push({ op:'update', t:'Lancamentos', id: x.id, patch });
+  });
+  render(); api('batch', ops).catch(fail);
+  toast(`${alvos.length} entrada(s) agora contam como salário ${r.nome}, sem contar duas vezes`);
 }
 
 /* Ao corrigir a categoria de algo que veio do banco, oferece criar uma regra */
@@ -1042,6 +1082,9 @@ function motor(rows, W, overrides){
     else if (r.tipo === 'entrada' && (rf = rendas.find(x => bate(d, termos(x))))){
       const amais = +(r.valor - n(rf.valor)).toFixed(2);
       res = 'renda fixa (já contada)';
+      const sal = { id: uid(), data: String(r.data).slice(0, 10), tipo: 'renda', valor: amais >= 1 && n(rf.valor) > 0 ? n(rf.valor) : r.valor,
+        categoria: rf.nome, descricao: r.descricao, meio: '', extId: r.extId, conta: r.conta };
+      W.Lancamentos.push(sal); ops.push({ op:'insert', t:'Lancamentos', obj:sal });
       if (n(rf.valor) > 0 && amais >= 1){
         const l = extraDeRenda(r, rf, amais);
         W.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });

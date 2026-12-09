@@ -189,6 +189,8 @@
   .nota b{color:var(--text);font-weight:600}
   .seg button{white-space:nowrap}
   @media (max-width:420px){ .seg button{font-size:13px;padding:9px 4px} }
+  .es-t{display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:6px;color:var(--muted)}
+  .es-t b{color:var(--text);font-weight:600}
   .loading{padding:80px 0;text-align:center;color:var(--muted)}
 </style>
 </head>
@@ -322,49 +324,16 @@ function vencimentos(){
   }).sort((a,b) => a.dia - b.dia);
 }
 
-/* Alguém te pagou de volta algo que você comprou no seu cartão: abate dos gastos, não é renda */
-const reembolso = l => l.tipo === 'entrada' && l.categoria === 'Reembolso';
-/* quanto cada lançamento pesa no gasto (compra soma, reembolso desconta) */
-const pesoGasto = l => l.tipo === 'saida' ? n(l.valor) : reembolso(l) ? -n(l.valor) : 0;
-
-/* O salário já caiu este mês? Procura nos lançamentos e no que veio do banco. */
-function rendaRecebida(r, mes){
-  const ls = D.Lancamentos.filter(l => l.tipo === 'renda' && l.categoria === r.nome && String(l.data).startsWith(mes));
-  if (ls.length) return { data: String(ls[0].data).slice(0, 10), valor: sum(ls, l => l.valor) };
-  const t = termos(r);
-  const b = (D.Banco || []).find(b => String(b.data).startsWith(mes) && String(b.resultado || '').startsWith('renda fixa') && bate(semAcento(b.descricao), t));
-  return b ? { data: String(b.data).slice(0, 10), valor: n(b.valor) } : null;
-}
-
+/* Conta simples: o que entrou no mês − o que saiu.
+   Pagamento de fatura, caixinha e transferência entre suas contas não contam (tipo "transf"):
+   as compras do cartão já saíram no dia em que foram feitas. */
+const ehEntrada = l => l.tipo === 'entrada' || l.tipo === 'renda';
 function calc(){
-  const c = ctx();
-  const lm = D.Lancamentos.filter(l => String(l.data).startsWith(c.mes));
-  const rendasFixas = sum(D.Rendas.filter(on), r => { const rec = rendaRecebida(r, c.mes); return rec ? Math.min(n(r.valor) || rec.valor, rec.valor) : r.valor; });
-  const extras = sum(lm.filter(l => l.tipo === 'entrada' && !reembolso(l)), l => l.valor);
-  const reembs = lm.filter(reembolso), reembolsos = sum(reembs, l => l.valor);
-  const receita = rendasFixas + extras;
-
-  const venc = vencimentos();
-  const fixos = sum(venc.filter(v => v.tipo === 'conta' && v.noCalculo), v => v.pago ? v.pago.valor : v.valor);
-  const parcPlan = sum(venc.filter(v => v.tipo === 'divida'), v => v.valor);
-  const parcPagas = sum(venc.filter(v => v.tipo === 'divida' && v.pago), v => v.pago.valor);
-  const parcAbertas = sum(venc.filter(v => v.tipo === 'divida' && !v.pago), v => v.valor);
-  const temDivida = D.Dividas.some(d => on(d) && n(d.saldo) > 0);
-  const extraDiv = temDivida ? n(cfg('metaExtraDivida', 0)) : 0;
-  const dividas = Math.max(parcPlan + extraDiv, parcPagas + parcAbertas);
-  const compromissos = fixos + dividas;
-
-  const saidas = lm.filter(l => l.tipo === 'saida');
-  const gastoBruto = sum(saidas, l => l.valor);
-  const gastoAteOntem = sum(saidas.filter(l => l.data < c.hoje), l => l.valor) - sum(reembs.filter(l => l.data < c.hoje), l => l.valor);
-  const gastoHoje = sum(saidas.filter(l => l.data === c.hoje), l => l.valor) - sum(reembs.filter(l => l.data === c.hoje), l => l.valor);
-  const gastoMes = gastoAteOntem + gastoHoje;
-
-  const livre = receita - compromissos - gastoAteOntem;
-  const porDia = livre / c.diasRest;
-  return { ...c, receita, rendasFixas, extras, reembolsos, gastoBruto, fixos, dividas, compromissos, gastoHoje, gastoMes,
-    porDia, restaHoje: porDia - gastoHoje, sobra: receita - compromissos - gastoMes, saidas, venc,
-    cartaoMes: sum(saidas.filter(l => l.meio === 'cartao'), l => l.valor) };
+  const c = ctx(), lm = lancMes(c.mes);
+  const entradas = lm.filter(ehEntrada), saidas = lm.filter(l => l.tipo === 'saida');
+  const entrou = sum(entradas, l => l.valor), saiu = sum(saidas, l => l.valor);
+  return { ...c, entradas, saidas, entrou, saiu, saldo: entrou - saiu,
+    saiuHoje: sum(saidas.filter(l => l.data === c.hoje), l => l.valor), venc: vencimentos() };
 }
 
 /* Plano de quitação: avalanche (maior juros primeiro) ou bola de neve (menor saldo primeiro) */
@@ -459,7 +428,7 @@ function graficoAcumulado(k, limite){
   const W = larg(), H = 190, pl = 4, pr = 4, pt = 16, pb = 24;
   const antes = mesMais(k.mes, -1), diasAnt = new Date(+antes.slice(0, 4), +antes.slice(5, 7), 0).getDate();
   const acum = (mes, dias) => { const p = Array(dias + 1).fill(0);
-    lancMes(mes).forEach(l => { const d = +String(l.data).slice(8, 10); if (d <= dias) p[d] += pesoGasto(l); });
+    lancMes(mes).filter(l => l.tipo === 'saida').forEach(l => { const d = +String(l.data).slice(8, 10); if (d <= dias) p[d] += n(l.valor); });
     for (let i = 1; i <= dias; i++) p[i] += p[i - 1]; return p; };
   const atual = acum(k.mes, k.diasMes).slice(0, k.dia + 1), ant = acum(antes, diasAnt);
   const topo = Math.max(1, ...atual, ...ant, limite > 0 ? limite : 0), max = topo * 1.08;
@@ -499,19 +468,23 @@ function barrasH(itens, corPadrao){
   </div>`).join('') + `</div>`;
 }
 
-/* colunas: gasto total de cada um dos últimos 6 meses */
+/* colunas lado a lado: quanto entrou e quanto saiu em cada um dos últimos 6 meses */
 function graficoMeses(k){
-  const W = larg(), H = 150, pt = 22, pb = 22, meses = [-5, -4, -3, -2, -1, 0].map(i => mesMais(k.mes, i));
-  const vals = meses.map(m => Math.max(0, sum(lancMes(m), pesoGasto)));
-  const max = Math.max(1, ...vals), bw = Math.min(46, W / 6 - 14), gap = (W - bw * 6) / 6;
-  let s = `<svg width="${W}" height="${H}" class="viz" role="img" aria-label="Gastos por mês">
+  const W = larg(), H = 160, pt = 10, pb = 22, meses = [-5, -4, -3, -2, -1, 0].map(i => mesMais(k.mes, i));
+  const ent = meses.map(m => sum(lancMes(m).filter(ehEntrada), l => l.valor));
+  const sai = meses.map(m => sum(lancMes(m).filter(l => l.tipo === 'saida'), l => l.valor));
+  const max = Math.max(1, ...ent, ...sai), grupo = W / 6, bw = Math.min(20, (grupo - 14) / 2);
+  const col = (x, v, cor) => { const h = v / max * (H - pt - pb); if (h <= 0) return ''; const r = Math.min(4, h);
+    return `<path d="M${x} ${H - pb}V${H - pb - h + r}q0 -${r} ${r} -${r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${H - pb}z" fill="${cor}"/>`; };
+  let s = `<div class="leg"><span><i style="background:${COR.s3}"></i>Entrou</span><span><i style="background:${COR.s2}"></i>Saiu</span></div>
+    <svg width="${W}" height="${H}" class="viz" role="img" aria-label="Entradas e saídas por mês">
     <line x1="0" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#3a3a41"/>`;
   meses.forEach((m, i) => {
-    const h = vals[i] / max * (H - pt - pb), x = gap / 2 + i * (bw + gap), atual = m === k.mes;
-    if (h > 0) s += `<path d="M${x} ${H - pb}V${H - pb - h + Math.min(4, h)}q0 -${Math.min(4, h)} 4 -${Math.min(4, h)}h${bw - 8}q4 0 4 ${Math.min(4, h)}V${H - pb}z" fill="${atual ? COR.s1 : COR.apagado}"/>`;
-    if (atual || (vals[i] === max && vals[i] > 0)) s += `<text x="${x + bw / 2}" y="${H - pb - h - 7}" text-anchor="middle" class="ax vl">${brlK(vals[i])}</text>`;
-    s += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" class="ax${atual ? ' vl' : ''}">${abrevMes(m)}</text>
-      <rect x="${x - gap / 2}" y="0" width="${bw + gap}" height="${H - pb}" fill="transparent" ${tip(nomeMes(m) + ': ' + brl(vals[i]) + (atual ? ' (até hoje)' : ''))}/>`;
+    const cx = grupo * i + grupo / 2, atual = m === k.mes;
+    s += col(cx - bw - 1, ent[i], COR.s3) + col(cx + 1, sai[i], COR.s2);
+    s += `<text x="${cx}" y="${H - 6}" text-anchor="middle" class="ax${atual ? ' vl' : ''}">${abrevMes(m)}</text>
+      <rect x="${grupo * i}" y="0" width="${grupo}" height="${H - pb}" fill="transparent"
+        ${tip(`${nomeMes(m)}${atual ? ' (até hoje)' : ''}\nEntrou: ${brl(ent[i])}\nSaiu: ${brl(sai[i])}\nSaldo: ${brl(ent[i] - sai[i])}`)}/>`;
   });
   return s + `</svg>`;
 }
@@ -521,32 +494,28 @@ function vInicio(){
   const alertas = k.venc.filter(v => !v.pago && v.falta <= v.avisar);
   const abertas = k.venc.filter(v => !v.pago && v.noCalculo);
   const faltaPagar = sum(abertas, v => v.valor);
-  const limite = k.receita - k.compromissos;      // o que dá para gastar no mês sem deixar conta para trás
-  const livre = k.sobra;                           // entrou − contas − dívidas − já gasto
-  const ac = graficoAcumulado(k, limite);
-  const difer = k.gastoMes - ac.antHoje;
+  const ac = graficoAcumulado(k, 0);
+  const difer = k.saiu - ac.antHoje;
   const movMes = sum(lancMes(k.mes).filter(l => l.tipo === 'transf'), l => l.valor);
+  const max = Math.max(1, k.entrou, k.saiu);
+  const barra = (nome, v, cor) => `<div class="es"><div class="es-t"><span>${nome}</span><b class="num">${brl(v)}</b></div>
+    <div class="bh-b"><i style="width:${v / max * 100}%;background:${cor}"></i></div></div>`;
 
-  // para onde vai o dinheiro que entra no mês
-  const partes = [['Contas fixas', k.fixos, COR.s1], ['Dívidas', k.dividas, COR.s2], ['Já gasto', k.gastoMes, COR.s3], ['Livre', Math.max(0, livre), COR.apagado]];
-  const total = Math.max(1, sum(partes, p => p[1]));
-  let h = `<section class="painel-topo"><div class="hero2 tap" data-act="detalheLivre">
-    <div class="lbl">livre até o fim do mês <button class="link" data-act="detalheLivre" style="margin-left:6px">como calculei</button></div>
-    <div class="big num ${livre < 0 ? 'neg' : ''}">${brl0(livre)}</div>
-    <div class="sub">${livre < 0 ? `você já passou ${brl0(-livre)} do que entra este mês` : `de ${brl0(k.receita)} que entram, depois de contas, dívidas e gastos`}</div>
-    <div class="seg-bar" style="margin-top:16px">${partes.filter(p => p[1] > 0).map(p => `<i style="flex:${p[1] / total};background:${p[2]}" ${tip(p[0] + ': ' + brl(p[1]))}></i>`).join('')}</div>
-    <div class="leg">${partes.filter(p => p[1] > 0 || p[0] === 'Livre').map(p => `<span><i style="background:${p[2]}"></i>${p[0]} <b class="num">${brl0(p[1])}</b></span>`).join('')}</div>
-    ${movMes ? `<div class="nota">⇄ ${brl0(movMes)} em pagamento de fatura, caixinha e transferências entre suas contas <b>não contam como gasto</b> (as compras do cartão já contaram).
+  let h = `<section class="painel-topo"><div class="hero2 tap" data-act="irTab" data-v="extrato">
+    <div class="lbl">saldo do mês · entrou − saiu</div>
+    <div class="big num ${k.saldo < 0 ? 'neg' : ''}">${k.saldo < 0 ? '−' : ''}${brl0(Math.abs(k.saldo))}</div>
+    <div class="sub">${k.saldo < 0 ? `saiu ${brl0(-k.saldo)} a mais do que entrou em ${MESES[k.M - 1]}` : `sobrou isso do que entrou em ${MESES[k.M - 1]} até agora`}</div>
+    <div style="margin-top:16px;display:grid;gap:12px">${barra('Entrou', k.entrou, COR.s3)}${barra('Saiu', k.saiu, COR.s2)}</div>
+    ${movMes ? `<div class="nota">⇄ ${brl0(movMes)} em pagamento de fatura, caixinha e transferências entre suas contas <b>não entram aqui</b>: as compras do cartão já saíram no dia em que você comprou.
       <button class="link" data-act="verMov">ver</button></div>` : ''}
   </div>
   <div class="kpis">
-    <div class="kpi"><div class="k">Entrou no mês</div><div class="v num pos">${brl0(k.receita)}</div><div class="d">rendas fixas + extras</div></div>
-    <div class="kpi"><div class="k">Gasto no mês</div><div class="v num">${brl0(k.gastoMes)}</div>
-      ${k.reembolsos ? `<div class="d">já tirando ${brl0(k.reembolsos)} que te pagaram de volta</div>` : ''}
+    <div class="kpi"><div class="k">Entrou</div><div class="v num pos">${brl0(k.entrou)}</div><div class="d">${k.entradas.length} entrada${k.entradas.length === 1 ? '' : 's'}</div></div>
+    <div class="kpi"><div class="k">Saiu</div><div class="v num">${brl0(k.saiu)}</div>
       <div class="d">${!ac.antHoje ? 'sem mês anterior para comparar' : `<span class="${difer > 0 ? 'neg' : 'pos'}">${difer > 0 ? '▲' : '▼'} ${brl0(Math.abs(difer))}</span> ${difer > 0 ? 'a mais' : 'a menos'} que no mês passado até hoje`}</div></div>
-    <div class="kpi tap" data-act="irTab" data-v="contas"><div class="k">Falta pagar</div><div class="v num ${faltaPagar ? 'wrn' : abertas.length ? '' : 'pos'}">${brl0(faltaPagar)}</div>
+    <div class="kpi tap" data-act="irTab" data-v="contas"><div class="k">Contas a pagar</div><div class="v num ${faltaPagar ? 'wrn' : abertas.length ? '' : 'pos'}">${brl0(faltaPagar)}</div>
       <div class="d">${abertas.length ? abertas.length + (abertas.length > 1 ? ' contas em aberto' : ' conta em aberto') : 'tudo pago ✓'}</div></div>
-    <div class="kpi"><div class="k">Média por dia</div><div class="v num">${brl0(Math.max(0, k.porDia))}</div><div class="d">para chegar ao fim do mês</div></div>
+    <div class="kpi"><div class="k">Saiu hoje</div><div class="v num">${brl0(k.saiuHoje)}</div><div class="d">${dataBR(k.hoje)}</div></div>
   </div></section>`;
 
   if (alertas.length){
@@ -556,17 +525,17 @@ function vInicio(){
   }
 
   // coluna A: evolução no tempo
-  let a = `<h3>Gasto acumulado no mês</h3><div class="card pad">${ac.legenda}${ac.svg}</div>`;
-  a += `<h3>Gastos dos últimos 6 meses</h3><div class="card pad">${graficoMeses(k)}</div>`;
+  let a = `<h3>Entradas e saídas por mês</h3><div class="card pad">${graficoMeses(k)}</div>`;
+  a += `<h3>Saídas acumuladas no mês</h3><div class="card pad">${ac.legenda}${ac.svg}</div>`;
 
   // coluna B: composição
   const porCat = {};
-  k.saidas.forEach(l => { const c = l.categoria || 'Outros'; porCat[c] = (porCat[c] || 0) + n(l.valor); });
+  k.saidas.forEach(l => { const c = l.categoria || 'Outros'; porCat[c] = (porCat[c] || 0) + n(l.valor); });  // só o que saiu
   const lims = Object.fromEntries(D.Caixinhas.map(c => [c.nome, n(c.limite)]));
   const cats = Object.entries(porCat).sort((x, y) => y[1] - x[1]).map(([nome, v]) => ({ nome, v, lim: lims[nome] || 0,
     act: `data-act="verCat" data-v="${esc(nome)}"` }));
   if (cats.length > 7){ const resto = cats.splice(6); cats.push({ nome: resto.length + ' outras', v: sum(resto, c => c.v) }); }
-  let b = `<h3>Para onde foi o dinheiro</h3><div class="card pad">${cats.length ? barrasH(cats, COR.s1) : '<div class="empty">Nenhum gasto neste mês ainda.</div>'}</div>`;
+  let b = `<h3>Para onde saiu o dinheiro</h3><div class="card pad">${cats.length ? barrasH(cats, COR.s1) : '<div class="empty">Nenhum gasto neste mês ainda.</div>'}</div>`;
   const gs = grupos(k.mes).filter(g => g.saidas > 0).sort((x, y) => y.saidas - x.saidas);
   b += `<h3>Por cartão e conta <button class="link" data-act="irTab" data-v="cartoes">detalhes</button></h3><div class="card pad">` +
     (gs.length ? barrasH(gs.map(g => ({ nome: g.nome, v: g.saidas, cor: g.cor, dot: true, act: `data-act="verOrigem" data-v="${esc(g.nome)}"`,
@@ -584,38 +553,6 @@ function vInicio(){
   }).join('') : '<div class="empty">Toque no + para lançar seu primeiro gasto.</div>') + `</div>`;
 
   return h + `<div class="dash"><div>${a}</div><div>${b}</div></div>`;
-}
-
-/* A conta por trás do "livre até o fim do mês", item por item */
-function detalheLivre(){
-  const k = calc();
-  const ln = (a, b, sub, cls) => `<div class="conta-linha"><span>${a}${sub ? `<small>${sub}</small>` : ''}</span><span class="${cls || ''}">${b}</span></div>`;
-  const rendas = D.Rendas.filter(on).map(r => {
-    const rec = rendaRecebida(r, k.mes), v = rec ? Math.min(n(r.valor) || rec.valor, rec.valor) : n(r.valor);
-    return ln(esc(r.nome), '+ ' + brl(v), rec ? `<span class="pos">✓ caiu dia ${+rec.data.slice(8)}</span>${rec.valor < n(r.valor) ? ' · veio ' + brl(rec.valor) + ' (cadastrado ' + brl(r.valor) + ')' : ''}`
-      : `ainda não caiu · previsto dia ${r.dia || '?'}`, 'pos');
-  }).join('');
-  const extras = lancMes(k.mes).filter(l => l.tipo === 'entrada' && !reembolso(l)).sort((a, b) => a.data.localeCompare(b.data))
-    .map(l => ln(esc(l.descricao || l.categoria), '+ ' + brl(l.valor), dataBR(l.data) + ' · ' + esc(l.categoria), 'pos')).join('');
-  const contas = k.venc.filter(v => v.tipo === 'conta' && v.noCalculo)
-    .map(v => ln(esc(v.nome), '− ' + brl(v.pago ? v.pago.valor : v.valor), v.pago ? '✓ paga' : 'dia ' + v.dia)).join('');
-  const divs = k.venc.filter(v => v.tipo === 'divida').map(v => ln(esc(v.nome), '− ' + brl(v.pago ? v.pago.valor : v.valor), v.pago ? '✓ paga' : 'dia ' + v.dia)).join('');
-  const extraDiv = k.dividas - sum(k.venc.filter(v => v.tipo === 'divida'), v => v.pago ? v.pago.valor : v.valor);
-  const livre = k.sobra;
-  openSheet(`<h2>De onde vem o ${brl0(livre)}</h2>
-    <div class="hint" style="margin:-8px 0 14px">Tudo que entra no mês, menos contas, dívidas e o que você já gastou.</div>
-    <h3 style="margin-top:0">Entra no mês <span class="num pos">${brl(k.receita)}</span></h3><div class="card num">
-      ${rendas || ln('<span class="mut">Nenhuma renda fixa cadastrada</span>', '')}
-      ${extras ? extras : ln('<span class="mut">Nenhuma entrada extra ainda</span>', '')}</div>
-    <h3>Contas fixas <span class="num">− ${brl(k.fixos)}</span></h3><div class="card num">${contas || ln('<span class="mut">Nenhuma</span>', '')}</div>
-    ${k.dividas ? `<h3>Dívidas <span class="num">− ${brl(k.dividas)}</span></h3><div class="card num">${divs}
-      ${extraDiv > 0.5 ? ln('Extra para quitar mais rápido', '− ' + brl(extraDiv), 'meta em Ajustes') : ''}</div>` : ''}
-    <h3>Gastos do mês <span class="num">− ${brl(k.gastoMes)}</span></h3><div class="card num">
-      ${ln('Compras, pix e débitos', '− ' + brl(k.gastoBruto), 'pagamento de fatura e caixinha não entram aqui')}
-      ${lancMes(k.mes).filter(reembolso).map(l => ln(esc(l.descricao || 'Reembolso'), '+ ' + brl(l.valor), dataBR(l.data) + ' · te pagaram de volta', 'pos')).join('')}</div>
-    <div class="card num" style="margin-top:16px">${ln('<b>Livre até o fim do mês</b>', `<b class="${livre < 0 ? 'neg' : ''}">${brl(livre)}</b>`, k.diasRest + ' dias restantes · ' + brl(Math.max(0, k.porDia)) + ' por dia')}</div>
-    <div class="hint">Algum valor errado? Rendas e contas mudam em <b>Ajustes</b> e <b>Contas</b>; lançamentos, tocando neles no <b>Extrato</b>.</div>
-    <div class="actions"><button class="btn" onclick="closeSheet()">Entendi</button></div>`);
 }
 
 /* dica ao passar o mouse / tocar num gráfico */
@@ -788,11 +725,11 @@ function vDividas(){
 }
 
 function vAjustes(){
-  let h = `<h3>Rendas fixas <button class="link" data-act="novaRenda">+ nova</button></h3><div class="card">` +
+  let h = `<h3>Salários <button class="link" data-act="novaRenda">+ novo</button></h3><div class="card">` +
     (D.Rendas.length ? D.Rendas.map(r => `<div class="row tap" data-act="editRenda" data-id="${r.id}">
       <div class="grow"><div class="t">${esc(r.nome)}</div><div class="s">dia ${r.dia}${on(r) ? '' : ' · pausada'}</div></div>
       <div class="num">${brl(r.valor)}</div></div>`).join('') : '<div class="empty">Nenhuma renda.</div>') + `</div>
-    <div class="hint">Trabalhos por fora: lance pelo botão + como “Entrada”.</div>`;
+    <div class="hint">Serve só para o app chamar de “Salário” quando o dinheiro cair. Em “Como aparece no extrato”, coloque o nome de quem paga (ex.: o nome da pessoa que manda o Pix). Nada aqui entra na conta antes de cair de verdade.</div>`;
 
   h += `<h3>Caixinhas (limite por mês) <button class="link" data-act="novaCaixa">+ nova</button></h3><div class="card">` +
     D.Caixinhas.map(cx => `<div class="row tap" data-act="editCaixa" data-id="${cx.id}">
@@ -880,7 +817,7 @@ const fDivida = [
 const fRenda = [
   {k:'nome', label:'Nome'}, {k:'valor', label:'Valor (R$)', type:'money'},
   {k:'dia', label:'Dia que cai', type:'int'},
-  {k:'palavras', label:'Como aparece no extrato (para não contar duas vezes)', ph:'Ex.: nome da empresa que paga'},
+  {k:'palavras', label:'Como aparece no extrato', ph:'Ex.: nome de quem manda o Pix'},
   {k:'ativa', label:'Ativa', type:'select', options:SIMNAO}
 ];
 const fRegra = () => [
@@ -901,19 +838,17 @@ function formEdit(table, fields, id, title, defaults){
 function openLanc(l){
   const edit = !!l;
   let st = l ? { ...l } : { tipo:'saida', categoria:'', meio:'pix', data:D.hoje, valor:'', descricao:'' };
-  const cats = () => st.tipo === 'entrada' ? ['Freela', 'Reembolso', 'Outros'] : st.tipo === 'transf' ? CATS_MOV
-    : st.tipo === 'renda' ? D.Rendas.map(r => r.nome) : D.Caixinhas.map(c => c.nome);
+  if (st.tipo === 'renda') st.tipo = 'entrada';
+  const CATS_ENT = ['Salário', 'Freela', 'Reembolso', 'Entrada', 'Outros'];
+  const cats = () => st.tipo === 'entrada' ? CATS_ENT.concat(CATS_ENT.includes(st.categoria) || !st.categoria ? [] : [st.categoria])
+    : st.tipo === 'transf' ? CATS_MOV : D.Caixinhas.map(c => c.nome);
   const draw = () => {
     if (!cats().includes(st.categoria)) st.categoria = cats()[0] || 'Outros';
     openSheet(`<h2>${edit ? 'Editar lançamento' : 'Novo lançamento'}</h2>
       <div class="seg"><button data-tp="saida" class="${st.tipo === 'saida' ? 'on' : ''}">Gasto</button>
         <button data-tp="entrada" class="${st.tipo === 'entrada' ? 'on' : ''}">Entrada</button>
         <button data-tp="transf" class="${st.tipo === 'transf' ? 'on' : ''}">Não é gasto</button>
-        ${st.tipo === 'renda' ? '<button data-tp="renda" class="on">Salário</button>' : ''}</div>
-      ${st.tipo === 'renda' ? '<div class="hint">Salário que já estava previsto nas rendas fixas: não conta duas vezes.</div>' : ''}
-      ${st.tipo === 'entrada' && st.categoria === 'Reembolso' ? '<div class="hint">Alguém te pagou de volta uma compra que você fez para ela: esse valor é descontado dos seus gastos, não conta como renda.</div>' : ''}
-      ${edit && l.tipo === 'entrada' && D.Rendas.some(on) ? `<div class="hint" style="margin-top:12px">É o pagamento de um dos seus salários fixos?</div>
-        <div class="chips">${D.Rendas.filter(on).map(r => `<button class="chip" data-sal="${esc(r.id)}">É o salário ${esc(r.nome)}</button>`).join('')}</div>` : ''}
+</div>
       ${st.tipo === 'transf' ? '<div class="hint">Pagamento de fatura, dinheiro guardado ou tirado da caixinha, transferência entre suas contas. Fica no extrato, mas não conta como gasto nem como entrada.</div>' : ''}
       <input id="lv" class="amount num" inputmode="decimal" placeholder="R$ 0,00" value="${esc(fmtIn(st.valor))}">
       <div class="chips" id="cc">${cats().map(c => `<button class="chip ${c === st.categoria ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -927,7 +862,6 @@ function openLanc(l){
     document.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { keep(); st.tipo = b.dataset.tp; draw(); });
     document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { keep(); st.categoria = b.dataset.c; draw(); });
     document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { keep(); st.meio = b.dataset.m; draw(); });
-    document.querySelectorAll('[data-sal]').forEach(b => b.onclick = () => { closeSheet(); marcarComoSalario(l, D.Rendas.find(r => String(r.id) === b.dataset.sal)); });
     $('#lCancel').onclick = closeSheet;
     if (edit) $('#lDel').onclick = () => { if (confirm('Excluir este lançamento?')){ del('Lancamentos', l.id); closeSheet(); } };
     $('#lSave').onclick = () => {
@@ -939,34 +873,12 @@ function openLanc(l){
       const mudouCat = edit && l.extId && o.tipo !== 'transf' && o.tipo !== 'renda' && o.categoria !== l.categoria && o.descricao;
       const catAntiga = edit ? l.categoria : '';
       edit ? upd('Lancamentos', l.id, o) : ins('Lancamentos', o);
-      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : st.tipo === 'transf' ? 'Salvo: não conta como gasto' : st.tipo === 'renda' ? 'Salário salvo' : 'Gasto registrado');
+      closeSheet(); toast(st.tipo === 'entrada' ? 'Entrada registrada' : st.tipo === 'transf' ? 'Salvo: não conta como gasto' : 'Gasto registrado');
       if (mudouCat) setTimeout(() => sugerirRegra(o, catAntiga), 250);
     };
     if (!edit) setTimeout(() => $('#lv').focus(), 80);
   };
   draw();
-}
-
-/* "Isso é o meu salário": ensina o nome que aparece no extrato e corrige as entradas parecidas */
-function marcarComoSalario(l, r){
-  const sug = semAcento(l.descricao).replace(/[^a-z ]/g, ' ').split(' ')
-    .filter(w => w.length > 2 && !/^(pix|recebido|recebida|transferencia|ted|doc|de|da|do|para|via|ltda|conta|enviado)$/.test(w)).slice(0, 2).join(' ');
-  const termo = semAcento(prompt(`Daqui pra frente, quando o extrato tiver este texto, é o salário "${r.nome}".\n(pode ser só o primeiro nome de quem paga)`, sug) || '');
-  if (!termo) return;
-  const pal = String(r.palavras || '').trim();
-  upd('Rendas', r.id, { palavras: (pal ? pal + ', ' : '') + termo });
-  const alvos = D.Lancamentos.filter(x => x.tipo === 'entrada' && (x === l || (x.extId && !String(x.extId).endsWith(':extra') && semAcento(x.descricao).includes(termo))));
-  const ops = [];
-  alvos.forEach(x => {
-    const amais = +(n(x.valor) - n(r.valor)).toFixed(2), patch = { tipo: 'renda', categoria: r.nome };
-    if (n(r.valor) > 0 && amais >= 1){
-      patch.valor = n(r.valor);
-      const e = extraDeRenda(x, r, amais); D.Lancamentos.push(e); ops.push({ op:'insert', t:'Lancamentos', obj:e });
-    }
-    Object.assign(x, patch); ops.push({ op:'update', t:'Lancamentos', id: x.id, patch });
-  });
-  render(); api('batch', ops).catch(fail);
-  toast(`${alvos.length} entrada(s) agora contam como salário ${r.nome}, sem contar duas vezes`);
 }
 
 /* Ao corrigir a categoria de algo que veio do banco, oferece criar uma regra */
@@ -1038,10 +950,6 @@ function pagarFatura(W, data, valor, ops){
   W.Pagamentos.push(p); ops.push({ op:'insert', t:'Pagamentos', obj:p });
 }
 
-/* Caiu mais que o salário cadastrado (ex.: reembolso junto): a diferença entra como extra */
-const extraDeRenda = (r, rf, amais) => ({ id: uid(), data: String(r.data).slice(0, 10), tipo: 'entrada', valor: amais, categoria: 'Reembolso',
-  descricao: 'A mais junto com ' + rf.nome, meio: '', extId: r.extId + ':extra', conta: r.conta });
-
 /* A regra que bater com o texto mais longo vence ("mercado livre" ganha de "mercado"). */
 function regraPara(desc, W){
   let best = null;
@@ -1079,18 +987,6 @@ function motor(rows, W, overrides){
         res = 'pagou: ' + alvo.x.nome;
       }
     }
-    else if (r.tipo === 'entrada' && (rf = rendas.find(x => bate(d, termos(x))))){
-      const amais = +(r.valor - n(rf.valor)).toFixed(2);
-      res = 'renda fixa (já contada)';
-      const sal = { id: uid(), data: String(r.data).slice(0, 10), tipo: 'renda', valor: amais >= 1 && n(rf.valor) > 0 ? n(rf.valor) : r.valor,
-        categoria: rf.nome, descricao: r.descricao, meio: '', extId: r.extId, conta: r.conta };
-      W.Lancamentos.push(sal); ops.push({ op:'insert', t:'Lancamentos', obj:sal });
-      if (n(rf.valor) > 0 && amais >= 1){
-        const l = extraDeRenda(r, rf, amais);
-        W.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });
-        res = 'renda fixa (já contada) + ' + brl(amais) + ' a mais';
-      }
-    }
     else if (r.meio !== 'cartao' && (mov = movimento(r.descricao))){
       if (mov === 'Pagamento de fatura' && r.tipo === 'saida') pagarFatura(W, r.data, r.valor, ops);
       const l = { id: uid(), data: r.data, tipo: 'transf', valor: r.valor, categoria: mov, descricao: r.descricao, meio: r.meio, extId: r.extId, conta: r.conta };
@@ -1104,7 +1000,8 @@ function motor(rows, W, overrides){
         usados.add(dup.id); res = 'já lançado';
         if (!dup.extId){ dup.extId = r.extId; dup.conta = r.conta; ops.push({ op:'update', t:'Lancamentos', id: dup.id, patch: { extId: r.extId, conta: r.conta } }); }
       } else {
-        cat = overrides[r.extId] || (regra && regra.categoria) || (r.tipo === 'entrada' ? 'Freela' : 'Outros');
+        cat = overrides[r.extId] || (regra && regra.categoria)
+          || (r.tipo === 'entrada' ? (rendas.some(x => bate(d, termos(x))) ? 'Salário' : 'Entrada') : 'Outros');
         const l = { id: uid(), data: r.data, tipo: r.tipo, valor: r.valor, categoria: cat, descricao: r.descricao,
           meio: r.meio, extId: r.extId, conta: r.conta };
         const par = parTransferencia(l, W.Lancamentos);
@@ -1149,16 +1046,23 @@ function corrigirMovimentacoes(){
   if (mudou.length) toast(`${mudou.length} pagamento(s) de fatura/caixinha deixaram de contar como gasto`);
 }
 
-function corrigirRendasAMais(){
-  if (cfg('rendaExtraV1', '')) return;
-  const ops = [], rendas = D.Rendas.filter(on);
-  D.Banco.filter(b => String(b.resultado || '') === 'renda fixa (já contada)').forEach(b => {
-    const rf = rendas.find(x => bate(semAcento(b.descricao), termos(x))), amais = rf ? +(n(b.valor) - n(rf.valor)).toFixed(2) : 0;
-    if (!rf || !(n(rf.valor) > 0) || amais < 1 || D.Lancamentos.some(l => l.extId === b.extId + ':extra')) return;
-    const l = extraDeRenda(b, rf, amais); D.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });
+/* Uma vez só: salários que o app antes "escondia" (porque já contava a renda fixa) voltam a aparecer como entrada */
+function corrigirEntradas(){
+  if (cfg('entradasV2', '')) return;
+  const ops = [], ext = new Set(D.Lancamentos.map(l => String(l.extId || '')));
+  D.Lancamentos.filter(l => l.tipo === 'renda').forEach(l => {
+    Object.assign(l, { tipo: 'entrada', categoria: 'Salário' });
+    ops.push({ op:'update', t:'Lancamentos', id: l.id, patch: { tipo: 'entrada', categoria: 'Salário' } });
   });
-  if (ops.length){ api('batch', ops).catch(fail); toast(`${ops.length} salário(s) vieram com valor a mais: a diferença agora conta como entrada`); }
-  setCfg('rendaExtraV1', new Date().toISOString().slice(0, 10));
+  D.Banco.filter(b => String(b.resultado || '').startsWith('renda fixa') && !ext.has(String(b.extId))).forEach(b => {
+    const extra = sum(D.Lancamentos.filter(l => l.extId === b.extId + ':extra'), l => l.valor);
+    const valor = +(n(b.valor) - extra).toFixed(2);
+    if (valor <= 0) return;
+    const l = { id: uid(), data: String(b.data).slice(0, 10), tipo: 'entrada', valor, categoria: 'Salário', descricao: b.descricao, meio: '', extId: b.extId, conta: b.conta };
+    D.Lancamentos.push(l); ops.push({ op:'insert', t:'Lancamentos', obj:l });
+  });
+  if (ops.length) api('batch', ops).catch(fail);
+  setCfg('entradasV2', new Date().toISOString().slice(0, 10));
 }
 
 function processarPendentes(){
@@ -1374,14 +1278,13 @@ $('#view').addEventListener('click', e => {
     editConta: () => formEdit('Contas', fConta, id, 'Editar conta'),
     novaDivida: () => formEdit('Dividas', fDivida, null, 'Nova dívida', { dia: 0, avisarDias: 3, ativa: 'sim' }),
     editDivida: () => formEdit('Dividas', fDivida, id, 'Editar dívida'),
-    novaRenda: () => formEdit('Rendas', fRenda, null, 'Nova renda fixa', { dia: 5, ativa: 'sim' }),
-    editRenda: () => formEdit('Rendas', fRenda, id, 'Editar renda'),
+    novaRenda: () => formEdit('Rendas', fRenda, null, 'Novo salário', { dia: 5, ativa: 'sim' }),
+    editRenda: () => formEdit('Rendas', fRenda, id, 'Editar salário'),
     novaCaixa: () => formEdit('Caixinhas', fCaixa, null, 'Nova caixinha', {}),
     editCaixa: () => formEdit('Caixinhas', fCaixa, id, 'Editar caixinha'),
     est: () => setCfg('estrategia', v),
     irTab: () => { tab = v; render(); scrollTo(0, 0); },
     verOrigem: () => { tab = 'extrato'; filtro = { org: v, tipo: '', busca: '' }; render(); scrollTo(0, 0); },
-    detalheLivre,
     verMov: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'transf', busca: '' }; render(); scrollTo(0, 0); },
     verCat: () => { tab = 'extrato'; mesSel = ctx().mes; filtro = { org: '', tipo: 'saida', busca: v }; render(); scrollTo(0, 0); },
     mesAnt: () => { mesSel = mesMais(mesSel, -1); render(); },
@@ -1414,7 +1317,7 @@ $('#view').addEventListener('change', e => {
 function load(){
   return api('getAll').then(d => {
       D = d; ['Banco', 'Regras', 'Pagamentos', 'Dividas'].forEach(k => D[k] = D[k] || []);
-      render(); processarPendentes(); corrigirMovimentacoes(); corrigirRendasAMais();
+      render(); processarPendentes(); corrigirMovimentacoes(); corrigirEntradas();
       const aqui = location.href.split('#')[0];
       if (CONN && location.protocol === 'https:' && cfg('appUrl', '') !== aqui) setCfg('appUrl', aqui); // link do e-mail de lembrete
     })
